@@ -30,10 +30,10 @@ export default function ContactPage() {
             Get in touch
           </p>
           <h1 className="text-5xl md:text-6xl font-black font-['Playfair_Display'] leading-[1.05] max-w-2xl" style={{ color: "var(--text-primary)" }}>
-            We'd love to<br /><span style={{ color: "var(--accent)" }}>hear from you.</span>
+            We&apos;d love to<br /><span style={{ color: "var(--accent)" }}>hear from you.</span>
           </h1>
           <p className="text-lg font-['DM_Sans'] leading-relaxed max-w-xl mt-6" style={{ color: "var(--text-secondary)" }}>
-            Questions about an order, a product, or a return? Send us a message and we'll get back within 24 hours.
+            Questions about an order, a product, or a return? Send us a message and we&apos;ll get back within 24 hours.
           </p>
         </div>
       </section>

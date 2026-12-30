@@ -23,7 +23,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: "invalid signature" }, { status: 401 });
   }
 
-  let event: any;
+  let event: Record<string, unknown>;
   try {
     event = JSON.parse(raw);
   } catch {
@@ -35,13 +35,13 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, ignored: event?.event ?? null });
   }
 
-  const data = event.data ?? {};
+  const data = (event.data ?? {}) as { reference?: string; amount?: number };
   if (!data.reference) {
     return NextResponse.json({ ok: true, skipped: "missing reference" });
   }
 
   try {
-    await finalizePaidOrder({ reference: data.reference, paidAmountKobo: data.amount });
+    await finalizePaidOrder({ reference: data.reference, paidAmountKobo: data.amount ?? 0 });
   } catch (err) {
     if (err instanceof PermanentFinalizeError) {
       // Will never succeed on retry — acknowledge so Paystack stops, but

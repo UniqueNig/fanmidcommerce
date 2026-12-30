@@ -46,13 +46,15 @@ export function WishlistProvider({ children }: { children: ReactNode }) {
   }, [items]);
 
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem(STORAGE_KEY);
-      if (stored) setItems(JSON.parse(stored));
-    } catch {
-      /* ignore */
-    }
-    setHydrated(true);
+    queueMicrotask(() => {
+      try {
+        const stored = localStorage.getItem(STORAGE_KEY);
+        if (stored) setItems(JSON.parse(stored));
+      } catch {
+        /* ignore */
+      }
+      setHydrated(true);
+    });
   }, []);
 
   useEffect(() => {

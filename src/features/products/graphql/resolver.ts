@@ -1,13 +1,34 @@
+import mongoose, { Types } from "mongoose";
+import type { HydratedDocument } from "mongoose";
+import type { GraphqlContext } from "@/src/graphql/context";
 import { connectDB } from "@/src/lib/db";
 import categoryModel from "@/src/models/Category";
-import productModel from "@/src/models/Product";
-import mongoose from "mongoose";
+import productModel, { type IProduct } from "@/src/models/Product";
 import { makeUniqueSlug, slugify } from "@/src/lib/slug";
 import { diffRestock, fulfillStockAlerts } from "@/src/lib/stockAlerts";
 
 // Escape any regex-special characters so a product name can be used safely
 // inside a `new RegExp(...)` (e.g. a name with "(" won't break the query).
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+type ProductMutationInput = Partial<{
+  name: string;
+  slug: string;
+  description: string;
+  price: number;
+  image: string;
+  images: string[];
+  stock: number;
+  sizes: string[];
+  sizeStock: { size?: string; stock?: number }[];
+  colors: { name?: string; hex?: string; images?: string[] }[];
+  sizeGuide: "clothing" | "footwear" | "none";
+  materials: string;
+  sizingFit: string;
+  careInstructions: string;
+  category: string;
+  isNew: boolean;
+}>;
 
 /**
  * Produce a slug that is guaranteed unique across the products collection.
@@ -28,8 +49,8 @@ async function generateUniqueProductSlug(
 
   const existing = await productModel.find(query).select("slug").lean();
   const taken = existing
-    .map((d: any) => d.slug)
-    .filter((s: unknown): s is string => typeof s === "string");
+    .map((d) => d.slug)
+    .filter((s): s is string => typeof s === "string");
 
   return makeUniqueSlug(base, taken);
 }
@@ -37,35 +58,42 @@ async function generateUniqueProductSlug(
 // Keep derived fields consistent: when a product is sized, the total `stock`
 // and the simple `sizes` list are computed from sizeStock; `image` mirrors the
 // first gallery image. Mutates and returns the same object.
-function deriveVariantFields(data: any) {
-  if (Array.isArray(data.sizeStock) && data.sizeStock.length > 0) {
-    data.stock = data.sizeStock.reduce(
-      (sum: number, s: any) => sum + (Number(s.stock) || 0),
-      0,
-    );
-    data.sizes = data.sizeStock.map((s: any) => s.size);
+function deriveVariantFields<T extends Record<string, unknown>>(data: T): T {
+  const d = data as Record<string, unknown>;
+  if (Array.isArray(d.sizeStock) && d.sizeStock.length > 0) {
+    const sizeStock = d.sizeStock as { size?: string; stock?: number }[];
+    d.stock = sizeStock.reduce((sum: number, s) => sum + (Number(s.stock) || 0), 0);
+    d.sizes = sizeStock.map((s) => s.size);
   }
-  if (Array.isArray(data.images) && data.images.length > 0) {
-    data.image = data.images[0];
+  if (Array.isArray(d.images) && d.images.length > 0) {
+    d.image = (d.images as string[])[0];
   }
   return data;
 }
 
+// Normalize Mongoose's optional-size subdoc shape into diffRestock's strict
+// { size: string; stock: number } shape (sizeless entries can't match a size).
+function toStrictSizeStock(
+  arr: { size?: string; stock?: number }[] | undefined,
+): { size: string; stock: number }[] {
+  return (arr ?? [])
+    .filter((s): s is { size: string; stock?: number } => typeof s.size === "string")
+    .map((s) => ({ size: s.size, stock: s.stock ?? 0 }));
+}
+
 export const productResolvers = {
   Product: {
-    id: (parent: any) => parent._id?.toString() ?? parent.id,
-    slug: (parent: any) => parent.slug ?? null,
-    category: (parent: any) => {
+    id: (parent: HydratedDocument<IProduct>) => parent._id?.toString(),
+    slug: (parent: HydratedDocument<IProduct>) => parent.slug ?? null,
+    category: (parent: HydratedDocument<IProduct>) => {
       const cat = parent.category;
-      if (!cat) return null;
-      // if it's just an ObjectId (not populated), return null
-      if (!cat.name) return null;
+      if (!cat || cat instanceof Types.ObjectId || !cat.name) return null;
       return {
-        id: cat._id?.toString() ?? cat.id,
+        id: cat._id?.toString(),
         name: cat.name,
         slug: cat.slug,
         description: cat.description ?? null,
-        productCount: cat.productCount ?? 0,
+        productCount: 0,
       };
     },
   },
@@ -114,13 +142,13 @@ export const productResolvers = {
       // Only consider products whose category still exists (mirrors the old
       // products query that filtered out broken refs — and keeps counts honest).
       const validCats = await categoryModel.find().select("_id name slug").lean();
-      const validCatIds = validCats.map((c: any) => c._id);
+      const validCatIds = validCats.map((c) => c._id);
 
       const query: Record<string, unknown> = { category: { $in: validCatIds } };
 
       // Category by slug.
       if (filter.category && filter.category !== "all") {
-        const cat = validCats.find((c: any) => c.slug === filter.category);
+        const cat = validCats.find((c) => c.slug === filter.category);
         // Unknown slug → no results (rather than silently ignoring the filter).
         query.category = cat ? cat._id : { $in: [] };
       }
@@ -129,8 +157,8 @@ export const productResolvers = {
       if (filter.search && filter.search.trim()) {
         const rx = new RegExp(escapeRegex(filter.search.trim()), "i");
         const matchedCatIds = validCats
-          .filter((c: any) => rx.test(c.name ?? ""))
-          .map((c: any) => c._id);
+          .filter((c) => rx.test(c.name ?? ""))
+          .map((c) => c._id);
         const baseCat = query.category; // preserve the category constraint
         query.$and = [
           { category: baseCat },
@@ -206,14 +234,14 @@ export const productResolvers = {
         .select("name stock sizeStock")
         .lean();
 
-      const byId = new Map(products.map((p: any) => [p._id.toString(), p]));
+      const byId = new Map(products.map((p) => [p._id.toString(), p]));
 
       return items.map((i) => {
-        const p: any = byId.get(i.product);
+        const p = byId.get(i.product);
         // If the product is sized and a size was chosen, check THAT size's stock.
         let available = p?.stock ?? 0;
         if (p?.sizeStock?.length && i.size) {
-          const row = p.sizeStock.find((s: any) => s.size === i.size);
+          const row = p.sizeStock.find((s) => s.size === i.size);
           available = row?.stock ?? 0;
         }
         return {
@@ -248,7 +276,7 @@ export const productResolvers = {
 
   Mutation: {
     // ✅ CREATE PRODUCT (ADMIN)
-    createProduct: async (_: unknown, args: any, context: any) => {
+    createProduct: async (_: unknown, args: ProductMutationInput, context: GraphqlContext) => {
       await connectDB();
 
       // 🔒 Protect route
@@ -261,7 +289,7 @@ export const productResolvers = {
 
       // Use the admin-provided slug if present, otherwise derive from the name.
       // Either way we run it through the uniqueness guard.
-      const slug = await generateUniqueProductSlug(args.slug || args.name);
+      const slug = await generateUniqueProductSlug(args.slug || args.name || "");
 
       const newProduct = await productModel.create(
         deriveVariantFields({
@@ -275,7 +303,11 @@ export const productResolvers = {
     },
 
     // ✅ UPDATE PRODUCT
-    updateProduct: async (_: unknown, { id, ...rest }: any, context: any) => {
+    updateProduct: async (
+      _: unknown,
+      { id, ...rest }: ProductMutationInput & { id: string },
+      context: GraphqlContext,
+    ) => {
       await connectDB();
 
       if (
@@ -311,7 +343,7 @@ export const productResolvers = {
         "materials",
         "sizingFit",
         "careInstructions",
-      ]) {
+      ] as const) {
         if (rest[key] !== undefined) updates[key] = rest[key];
       }
 
@@ -326,7 +358,7 @@ export const productResolvers = {
 
       // Snapshot stock BEFORE the update so we can detect a 0 → in-stock
       // transition and notify back-in-stock waiters.
-      const before: any = await productModel
+      const before = await productModel
         .findById(id)
         .select("stock sizeStock")
         .lean();
@@ -345,8 +377,8 @@ export const productResolvers = {
       if (before) {
         try {
           const restock = diffRestock(
-            { stock: before.stock, sizeStock: before.sizeStock },
-            { stock: updatedProduct.stock, sizeStock: updatedProduct.sizeStock },
+            { stock: before.stock, sizeStock: toStrictSizeStock(before.sizeStock) },
+            { stock: updatedProduct.stock, sizeStock: toStrictSizeStock(updatedProduct.sizeStock) },
           );
           await fulfillStockAlerts(id, restock);
         } catch (e) {
@@ -358,7 +390,7 @@ export const productResolvers = {
     },
 
     // ✅ DELETE PRODUCT
-    deleteProduct: async (_: unknown, { id }: { id: string }, context: any) => {
+    deleteProduct: async (_: unknown, { id }: { id: string }, context: GraphqlContext) => {
       await connectDB();
 
       if (
@@ -378,7 +410,7 @@ export const productResolvers = {
     },
 
     // ✅ ONE-TIME BACKFILL (ADMIN): give every slug-less product a slug.
-    backfillProductSlugs: async (_: unknown, __: unknown, context: any) => {
+    backfillProductSlugs: async (_: unknown, __: unknown, context: GraphqlContext) => {
       await connectDB();
 
       if (
@@ -400,8 +432,8 @@ export const productResolvers = {
         .lean();
       const taken = new Set(
         withSlug
-          .map((d: any) => d.slug)
-          .filter((s: unknown): s is string => typeof s === "string"),
+          .map((d) => d.slug)
+          .filter((s): s is string => typeof s === "string"),
       );
 
       let count = 0;

@@ -115,7 +115,7 @@ export default function AdminOrdersPage() {
   };
 
   useEffect(() => {
-    fetchOrders();
+    queueMicrotask(() => { fetchOrders(); });
   }, []);
 
   const updateStatus = async (id: string, status: string) => {

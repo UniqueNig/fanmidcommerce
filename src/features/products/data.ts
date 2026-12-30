@@ -72,11 +72,11 @@ export async function getProductBySlug(
     isNew: Boolean(doc.isNew),
     sizes: Array.isArray(doc.sizes) ? doc.sizes : [],
     sizeStock: Array.isArray(doc.sizeStock)
-      ? doc.sizeStock.map((s: any) => ({ size: s.size, stock: s.stock ?? 0 }))
+      ? doc.sizeStock.map((s) => ({ size: s.size ?? "", stock: s.stock ?? 0 }))
       : [],
     colors: Array.isArray(doc.colors)
-      ? doc.colors.map((c: any) => ({
-          name: c.name,
+      ? doc.colors.map((c) => ({
+          name: c.name ?? "",
           hex: c.hex ?? "",
           images: Array.isArray(c.images) ? c.images : [],
         }))
@@ -116,7 +116,7 @@ export async function getRelatedProducts(
     .sort({ _id: -1 })
     .limit(limit)
     .lean();
-  return docs.map((p: any) => ({
+  return docs.map((p) => ({
     id: p._id.toString(),
     slug: p.slug ?? null,
     name: p.name,

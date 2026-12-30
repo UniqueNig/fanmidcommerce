@@ -1,6 +1,30 @@
-import mongoose from "mongoose";
+import mongoose, { Document, Types } from "mongoose";
 
-const userSchema = new mongoose.Schema(
+export interface IAddress {
+  _id: Types.ObjectId;
+  label: string;
+  name: string;
+  phone: string;
+  address: string;
+  city: string;
+  state: string;
+  isDefault: boolean;
+}
+
+export interface IUser extends Document {
+  name: string;
+  email: string;
+  phone?: string;
+  address?: string;
+  password: string;
+  role: "user" | "admin" | "superadmin";
+  status: "Active" | "Inactive";
+  addresses: Types.DocumentArray<IAddress>;
+  createdAt?: Date;
+  updatedAt?: Date;
+}
+
+const userSchema = new mongoose.Schema<IUser>(
   {
     name: {
       type: String,
@@ -55,9 +79,9 @@ const userSchema = new mongoose.Schema(
   { timestamps: true }, // gives us createdAt (used as "joined")
 );
 
-const userModel =
-  mongoose.models["fanmidcommerce-users"] ||
-  mongoose.model("fanmidcommerce-users", userSchema);
+const userModel: mongoose.Model<IUser> =
+  (mongoose.models["fanmidcommerce-users"] as mongoose.Model<IUser>) ||
+  mongoose.model<IUser>("fanmidcommerce-users", userSchema);
 
 // delete mongoose.models["fanmidcommerce-users"];
 // const userModel = mongoose.model("fanmidcommerce-users", userSchema);

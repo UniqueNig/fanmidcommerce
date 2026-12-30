@@ -1,8 +1,10 @@
+import type { HydratedDocument } from "mongoose";
+import type { GraphqlContext } from "@/src/graphql/context";
 import { connectDB } from "@/src/lib/db";
-import categoryModel from "@/src/models/Category";
+import categoryModel, { type ICategory } from "@/src/models/Category";
 
 // 🔒 Throws unless the caller is an admin/superadmin.
-function requireAdmin(context: any) {
+function requireAdmin(context: GraphqlContext) {
   if (!context?.user || !["admin", "superadmin"].includes(context.user.role)) {
     throw new Error("Unauthorized");
   }
@@ -10,13 +12,12 @@ function requireAdmin(context: any) {
 
 export const categoryResolvers = {
   Category: {
-    id: (parent: any) => parent._id?.toString() ?? parent.id,
-    name: (parent: any) => parent.name ?? null,
-    slug: (parent: any) => parent.slug ?? null,
-    productCount: async (parent: any) => {
+    id: (parent: HydratedDocument<ICategory>) => parent._id?.toString(),
+    name: (parent: HydratedDocument<ICategory>) => parent.name ?? null,
+    slug: (parent: HydratedDocument<ICategory>) => parent.slug ?? null,
+    productCount: async (parent: HydratedDocument<ICategory>) => {
       const { default: productModel } = await import("@/src/models/Product");
-      const categoryId = parent._id ?? parent.id;
-      return await productModel.countDocuments({ category: categoryId });
+      return await productModel.countDocuments({ category: parent._id });
     },
   },
   Query: {
@@ -32,13 +33,13 @@ export const categoryResolvers = {
 
   Mutation: {
     createCategory: async (
-      _: any,
+      _: unknown,
       {
         name,
         slug,
         description,
       }: { name: string; slug: string; description?: string },
-      context: any,
+      context: GraphqlContext,
     ) => {
       await connectDB();
       requireAdmin(context);
@@ -53,7 +54,11 @@ export const categoryResolvers = {
       return category;
     },
 
-    updateCategory: async (_: any, { id, name, description }: any, context: any) => {
+    updateCategory: async (
+      _: unknown,
+      { id, name, description }: { id: string; name: string; description?: string },
+      context: GraphqlContext,
+    ) => {
       await connectDB();
       requireAdmin(context);
       const slug = name.toLowerCase().replace(/\s+/g, "-");
@@ -64,7 +69,7 @@ export const categoryResolvers = {
       );
     },
 
-    deleteCategory: async (_: any, { id }: { id: string }, context: any) => {
+    deleteCategory: async (_: unknown, { id }: { id: string }, context: GraphqlContext) => {
       await connectDB();
       requireAdmin(context);
       return await categoryModel.findByIdAndDelete(id);

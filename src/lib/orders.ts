@@ -1,10 +1,13 @@
 import { connectDB } from "@/src/lib/db";
 import orderModel from "@/src/models/Order";
+import type { IOrder } from "@/src/models/Order";
 import userModel from "@/src/models/User";
+import type { IAddress } from "@/src/models/User";
 import productModel from "@/src/models/Product";
 import shippingMethodModel from "@/src/models/ShippingMethod";
 import pendingPaymentModel from "@/src/models/PendingPayment";
 import paymentIssueModel from "@/src/models/PaymentIssue";
+import type { HydratedDocument, Types } from "mongoose";
 import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import { Resend } from "resend";
@@ -53,7 +56,7 @@ export type ShippingAddress = {
 
 /** Decrement stock after a confirmed payment (floored at 0 — never reject). */
 export async function reduceStockAfterPayment(
-  items: { product: string; quantity: number; size?: string }[],
+  items: { product: Types.ObjectId | string; quantity: number; size?: string }[],
 ) {
   for (const item of items) {
     const qty = Math.abs(item.quantity);
@@ -96,7 +99,7 @@ export async function recomputeOrderPricing(
     .find({ _id: { $in: ids } })
     .select("name price image")
     .lean();
-  const byId = new Map(products.map((p: any) => [p._id.toString(), p]));
+  const byId = new Map(products.map((p) => [p._id.toString(), p]));
 
   const lines = items.map((i) => {
     const p = byId.get(i.product);
@@ -126,7 +129,7 @@ export async function recomputeOrderPricing(
   }
 
   const methods = await shippingMethodModel.find({ active: true }).select("cost").lean();
-  const allowedCosts = methods.map((m: any) => m.cost);
+  const allowedCosts = methods.map((m) => m.cost);
   let shippingCost: number;
   if (allowedCosts.includes(shippingCostFromClient)) shippingCost = shippingCostFromClient;
   else if (allowedCosts.length > 0) shippingCost = Math.min(...allowedCosts);
@@ -136,9 +139,9 @@ export async function recomputeOrderPricing(
   return { lines, subtotal, discount, couponCode: appliedCode, shippingCost, totalAmount };
 }
 
-export function formatOrder(order: any) {
+export function formatOrder(order: HydratedDocument<IOrder>) {
   return {
-    ...order._doc,
+    ...order.toObject(),
     id: order._id.toString(),
     user: order.user?.toString() ?? null,
     createdAt: order.createdAt?.toISOString?.() ?? null,
@@ -170,7 +173,7 @@ async function sendSetPasswordEmail(name: string, email: string, userId: string)
   }
 }
 
-async function sendOrderConfirmation(order: any, email: string) {
+async function sendOrderConfirmation(order: HydratedDocument<IOrder>, email: string) {
   try {
     const r = await resend.emails.send({
       from: MAIL_FROM,
@@ -187,7 +190,7 @@ async function sendOrderConfirmation(order: any, email: string) {
 
 // Email the customer when an admin changes their order's status
 // (Processing → Shipped → Delivered, etc.). Awaited so it sends on serverless.
-export async function sendOrderStatusEmail(order: any, status: string) {
+export async function sendOrderStatusEmail(order: HydratedDocument<IOrder>, status: string) {
   const email = order?.shippingAddress?.email;
   if (!email) return;
   try {
@@ -207,9 +210,9 @@ export async function sendOrderStatusEmail(order: any, status: string) {
 // Notify the store admin of a new order — gated by the "New Order Alerts"
 // setting (on by default). Sends to the store contact email (or EMAIL_OVERRIDE
 // in sandbox).
-async function notifyAdminOfOrder(order: any) {
+async function notifyAdminOfOrder(order: HydratedDocument<IOrder>) {
   try {
-    const settings: any = await settingsModel.findOne();
+    const settings = await settingsModel.findOne();
     if (settings && settings.orderNotifs === false) return; // alerts turned off
     const to = mailTo(settings?.contactEmail || process.env.CONTACT_EMAIL || "");
     if (!to) return;
@@ -269,7 +272,7 @@ async function saveAddressToUser(
 
   const norm = (s?: string) => (s ?? "").trim().toLowerCase();
   const exists = (user.addresses ?? []).some(
-    (a: any) =>
+    (a: IAddress) =>
       norm(a.address) === norm(addr.address) &&
       norm(a.city) === norm(addr.city) &&
       norm(a.state) === norm(addr.state),
@@ -307,7 +310,7 @@ export type FinalizeInput = {
  */
 export async function finalizePaidOrder(
   input: FinalizeInput,
-): Promise<{ order: any; created: boolean }> {
+): Promise<{ order: HydratedDocument<IOrder>; created: boolean }> {
   await connectDB();
 
   const existing = await orderModel.findOne({ paymentReference: input.reference });
@@ -349,11 +352,11 @@ export async function finalizePaidOrder(
       paidAt: new Date(),
       status: "Processing",
     });
-  } catch (err: any) {
+  } catch (err) {
     // Race: the webhook and the success page both finalized at once. The
     // unique index on paymentReference rejected the 2nd insert — return the
     // order the other path created, and DON'T decrement stock again.
-    if (err?.code === 11000) {
+    if (err instanceof Error && (err as Error & { code?: number }).code === 11000) {
       const winner = await orderModel.findOne({ paymentReference: input.reference });
       if (winner) return { order: winner, created: false };
     }
@@ -393,7 +396,7 @@ export async function recordPaymentIssue(
   await connectDB();
   await paymentIssueModel.create({ reference, reason, details });
   try {
-    const settings: any = await settingsModel.findOne();
+    const settings = await settingsModel.findOne();
     const to = mailTo(settings?.contactEmail || process.env.CONTACT_EMAIL || "");
     if (!to) return;
     const r = await resend.emails.send({

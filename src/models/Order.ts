@@ -1,7 +1,53 @@
-import mongoose from "mongoose";
+import mongoose, { Document, Types } from "mongoose";
+
+export interface IOrderItem {
+  product: Types.ObjectId;
+  name: string;
+  image?: string;
+  price: number;
+  quantity: number;
+  size: string;
+  color: string;
+}
+
+export interface IShippingAddress {
+  name: string;
+  address: string;
+  city: string;
+  state: string;
+  phone: string;
+  email: string;
+}
+
+export type OrderStatus =
+  | "Pending"
+  | "Processing"
+  | "Shipped"
+  | "Delivered"
+  | "Failed"
+  | "Cancelled";
+
+export interface IOrder extends Document {
+  user?: Types.ObjectId | null;
+  items: Types.DocumentArray<IOrderItem>;
+  shippingAddress: IShippingAddress;
+  paymentMethod: string;
+  paymentReference?: string | null;
+  isPaid: boolean;
+  paidAt?: Date | null;
+  subtotal: number;
+  discount: number;
+  couponCode?: string | null;
+  shippingCost: number;
+  totalAmount: number;
+  status: OrderStatus;
+  deliveredAt?: Date | null;
+  createdAt?: Date;
+  updatedAt?: Date;
+}
 
 // Each item inside an order (a product + qty + price at time of purchase)
-const orderItemSchema = new mongoose.Schema({
+const orderItemSchema = new mongoose.Schema<IOrderItem>({
   product: {
     type: mongoose.Schema.Types.ObjectId,
     ref: "fanmidcommerce-products",
@@ -15,7 +61,7 @@ const orderItemSchema = new mongoose.Schema({
   color:    { type: String, default: "" },     // chosen colour (snapshot)
 });
 
-const orderSchema = new mongoose.Schema(
+const orderSchema = new mongoose.Schema<IOrder>(
   {
     // Who placed the order
     user: {
@@ -65,8 +111,8 @@ shippingAddress: {
   { timestamps: true }, // gives createdAt + updatedAt automatically
 );
 
-const orderModel =
-  mongoose.models["fanmidcommerce-orders"] ||
-  mongoose.model("fanmidcommerce-orders", orderSchema);
+const orderModel: mongoose.Model<IOrder> =
+  (mongoose.models["fanmidcommerce-orders"] as mongoose.Model<IOrder>) ||
+  mongoose.model<IOrder>("fanmidcommerce-orders", orderSchema);
 
 export default orderModel;

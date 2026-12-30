@@ -30,14 +30,15 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ status: false, message: "Payment is not configured" }, { status: 500 });
   }
 
-  let body: any;
+  let body: unknown;
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ status: false, message: "Invalid request body" }, { status: 400 });
   }
 
-  const { email, name, phone, address, city, state, items, shippingCost, couponCode } = body ?? {};
+  const { email, name, phone, address, city, state, items, shippingCost, couponCode } =
+    (body ?? {}) as Record<string, unknown>;
 
   if (
     !isNonEmptyString(email) ||
@@ -73,9 +74,9 @@ export async function POST(req: NextRequest) {
       typeof shippingCost === "number" ? shippingCost : 0,
       typeof couponCode === "string" ? couponCode : null,
     );
-  } catch (err: any) {
+  } catch (err) {
     return NextResponse.json(
-      { status: false, message: err?.message ?? "Could not price this order" },
+      { status: false, message: err instanceof Error ? err.message : "Could not price this order" },
       { status: 400 },
     );
   }

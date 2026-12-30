@@ -1,10 +1,23 @@
-import mongoose from "mongoose";
+import mongoose, { Document, Types } from "mongoose";
+import type { IOrderItem, IShippingAddress } from "@/src/models/Order";
+
+export interface IPendingPayment extends Document {
+  reference: string;
+  shippingAddress: IShippingAddress;
+  items: Types.DocumentArray<IOrderItem>;
+  subtotal: number;
+  discount: number;
+  couponCode?: string | null;
+  shippingCost: number;
+  totalAmount: number;
+  contextUserId?: string | null;
+}
 
 // A price/coupon/shipping snapshot locked in when a Paystack transaction is
 // initialized — so a later product-price or coupon change can't break (or
 // silently alter) a payment that's already in flight. Looked up by reference
 // at finalize time instead of recomputing against possibly-changed data.
-const pendingPaymentSchema = new mongoose.Schema(
+const pendingPaymentSchema = new mongoose.Schema<IPendingPayment>(
   {
     reference: { type: String, required: true, unique: true },
 
@@ -40,8 +53,8 @@ const pendingPaymentSchema = new mongoose.Schema(
   { timestamps: true },
 );
 
-const pendingPaymentModel =
-  mongoose.models["fanmidcommerce-pending-payments"] ||
-  mongoose.model("fanmidcommerce-pending-payments", pendingPaymentSchema);
+const pendingPaymentModel: mongoose.Model<IPendingPayment> =
+  (mongoose.models["fanmidcommerce-pending-payments"] as mongoose.Model<IPendingPayment>) ||
+  mongoose.model<IPendingPayment>("fanmidcommerce-pending-payments", pendingPaymentSchema);
 
 export default pendingPaymentModel;

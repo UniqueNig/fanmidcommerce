@@ -1,8 +1,9 @@
 import "server-only";
+import type { Types } from "mongoose";
 import { connectDB } from "@/src/lib/db";
-import shippingMethodModel from "@/src/models/ShippingMethod";
-import teamMemberModel from "@/src/models/TeamMember";
-import testimonialModel from "@/src/models/Testimonial";
+import shippingMethodModel, { type IShippingMethod } from "@/src/models/ShippingMethod";
+import teamMemberModel, { type ITeamMember } from "@/src/models/TeamMember";
+import testimonialModel, { type ITestimonial } from "@/src/models/Testimonial";
 
 export type ShippingMethodDTO = {
   id: string;
@@ -76,7 +77,17 @@ export async function getTestimonials(): Promise<TestimonialDTO[]> {
 
 // ── Mappers (shared with the GraphQL resolver) ─────────────────────────────
 
-export const mapShipping = (d: any): ShippingMethodDTO => ({
+type ShippingMethodSource = Pick<IShippingMethod, "label" | "description" | "cost" | "active" | "sortOrder"> & {
+  _id: Types.ObjectId | string;
+};
+type TeamMemberSource = Pick<ITeamMember, "name" | "role" | "image" | "sortOrder"> & {
+  _id: Types.ObjectId | string;
+};
+type TestimonialSource = Pick<ITestimonial, "name" | "location" | "text" | "rating" | "active" | "sortOrder"> & {
+  _id: Types.ObjectId | string;
+};
+
+export const mapShipping = (d: ShippingMethodSource): ShippingMethodDTO => ({
   id: d._id.toString(),
   label: d.label,
   description: d.description ?? "",
@@ -84,14 +95,14 @@ export const mapShipping = (d: any): ShippingMethodDTO => ({
   active: d.active ?? true,
   sortOrder: d.sortOrder ?? 0,
 });
-export const mapTeam = (d: any): TeamMemberDTO => ({
+export const mapTeam = (d: TeamMemberSource): TeamMemberDTO => ({
   id: d._id.toString(),
   name: d.name,
   role: d.role ?? "",
   image: d.image ?? "",
   sortOrder: d.sortOrder ?? 0,
 });
-export const mapTestimonial = (d: any): TestimonialDTO => ({
+export const mapTestimonial = (d: TestimonialSource): TestimonialDTO => ({
   id: d._id.toString(),
   name: d.name,
   location: d.location ?? "",

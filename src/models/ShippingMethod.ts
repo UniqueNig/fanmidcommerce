@@ -1,6 +1,16 @@
-import mongoose from "mongoose";
+import mongoose, { Document } from "mongoose";
 
-const shippingMethodSchema = new mongoose.Schema(
+export interface IShippingMethod extends Document {
+  label: string;
+  description: string;
+  cost: number;
+  active: boolean;
+  sortOrder: number;
+  createdAt?: Date;
+  updatedAt?: Date;
+}
+
+const shippingMethodSchema = new mongoose.Schema<IShippingMethod>(
   {
     label: { type: String, required: true }, // "Standard Delivery"
     description: { type: String, default: "" }, // "5–7 business days"
@@ -11,8 +21,8 @@ const shippingMethodSchema = new mongoose.Schema(
   { timestamps: true },
 );
 
-const shippingMethodModel =
-  mongoose.models["fanmidcommerce-shipping-methods"] ||
-  mongoose.model("fanmidcommerce-shipping-methods", shippingMethodSchema);
+const shippingMethodModel: mongoose.Model<IShippingMethod> =
+  (mongoose.models["fanmidcommerce-shipping-methods"] as mongoose.Model<IShippingMethod>) ||
+  mongoose.model<IShippingMethod>("fanmidcommerce-shipping-methods", shippingMethodSchema);
 
 export default shippingMethodModel;

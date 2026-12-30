@@ -84,10 +84,12 @@ export default function SearchContent() {
 
   // Keep state in sync if the user navigates with a new ?q= in the URL.
   useEffect(() => {
-    setQuery(initialQ);
-    setActiveQuery(initialQ);
-    setSubmitted(!!initialQ);
-    setPage(1);
+    queueMicrotask(() => {
+      setQuery(initialQ);
+      setActiveQuery(initialQ);
+      setSubmitted(!!initialQ);
+      setPage(1);
+    });
   }, [initialQ]);
 
   const handleSearch = (e: React.FormEvent) => {
@@ -163,10 +165,10 @@ export default function SearchContent() {
                   <span className="font-bold" style={{ color: "var(--text-primary)" }}>
                     {total}
                   </span>{" "}
-                  results for "<span style={{ color: "var(--accent)" }}>{activeQuery}</span>"
+                  results for &quot;<span style={{ color: "var(--accent)" }}>{activeQuery}</span>&quot;
                 </>
               ) : (
-                <>No results for "<span style={{ color: "var(--accent)" }}>{activeQuery}</span>"</>
+                <>No results for &quot;<span style={{ color: "var(--accent)" }}>{activeQuery}</span>&quot;</>
               )}
             </p>
 

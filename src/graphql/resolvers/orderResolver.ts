@@ -1,15 +1,16 @@
 import { connectDB } from "@/src/lib/db";
-import orderModel from "@/src/models/Order";
+import orderModel, { OrderStatus } from "@/src/models/Order";
 import productModel from "@/src/models/Product";
 import {
   finalizePaidOrder,
   formatOrder,
   sendOrderStatusEmail,
 } from "@/src/lib/orders";
+import type { GraphqlContext } from "@/src/graphql/context";
 
 export const orderResolvers = {
   Query: {
-    orders: async (_: unknown, __: unknown, context: any) => {
+    orders: async (_: unknown, __: unknown, context: GraphqlContext) => {
       await connectDB();
       if (!context.user || !["admin", "superadmin"].includes(context.user.role))
         throw new Error("Unauthorized");
@@ -17,7 +18,7 @@ export const orderResolvers = {
       return orders.map(formatOrder);
     },
 
-    order: async (_: unknown, { id }: { id: string }, context: any) => {
+    order: async (_: unknown, { id }: { id: string }, context: GraphqlContext) => {
       await connectDB();
       if (!context.user || !["admin", "superadmin"].includes(context.user.role))
         throw new Error("Unauthorized");
@@ -26,7 +27,7 @@ export const orderResolvers = {
       return formatOrder(order);
     },
 
-    myOrders: async (_: unknown, __: unknown, context: any) => {
+    myOrders: async (_: unknown, __: unknown, context: GraphqlContext) => {
       await connectDB();
       if (!context.user) throw new Error("Not authenticated");
       const orders = await orderModel
@@ -36,7 +37,7 @@ export const orderResolvers = {
     },
 
     // A single order belonging to the logged-in user (for the order detail page).
-    myOrder: async (_: unknown, { id }: { id: string }, context: any) => {
+    myOrder: async (_: unknown, { id }: { id: string }, context: GraphqlContext) => {
       await connectDB();
       if (!context.user) throw new Error("Not authenticated");
       const order = await orderModel.findById(id);
@@ -55,7 +56,7 @@ export const orderResolvers = {
     verifyPaymentAndCreateOrder: async (
       _: unknown,
       { reference }: { reference: string },
-      context: any,
+      context: GraphqlContext,
     ) => {
       await connectDB();
 
@@ -82,8 +83,8 @@ export const orderResolvers = {
 
     updateOrderStatus: async (
       _: unknown,
-      { id, status }: { id: string; status: string },
-      context: any,
+      { id, status }: { id: string; status: OrderStatus },
+      context: GraphqlContext,
     ) => {
       await connectDB();
       if (!context.user || !["admin", "superadmin"].includes(context.user.role))

@@ -1,24 +1,19 @@
 import { resolvers, typeDefs } from "@/src/graphql";
 import { ApolloServer } from "@apollo/server";
-import jwt, { JwtPayload } from "jsonwebtoken";
+import jwt from "jsonwebtoken";
 import { connectDB } from "@/src/lib/db";
 import userModel from "@/src/models/User";
 import { clientIp } from "@/src/lib/rateLimit";
 import { startServerAndCreateNextHandler } from "@as-integrations/next";
 import { NextRequest } from "next/server";
+import type { AuthUser, GraphqlContext } from "@/src/graphql/context";
+
+export type { GraphqlContext } from "@/src/graphql/context";
 
 const server = new ApolloServer({
   typeDefs,
   resolvers,
 });
-
-type AuthUser = JwtPayload & {
-  id: string;
-  role: string;
-  purpose?: string;
-};
-
-export type GraphqlContext = { user: AuthUser | null; ip: string };
 
 const getTokenFromRequest = (req: Request, role: "admin" | "user"): string | null => {
   const authHeader = req.headers.get("authorization");

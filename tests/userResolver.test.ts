@@ -47,22 +47,22 @@ vi.mock("resend", () => ({
 
 const { userResolvers } = await import("@/src/graphql/resolvers/userResolver");
 
-function makeUser(overrides: Record<string, any> = {}) {
-  const doc: Record<string, any> = {
+function makeUser(overrides: Record<string, unknown> = {}) {
+  const doc: Record<string, unknown> = {
     _id: { toString: () => overrides.id ?? "u1" },
     role: "user",
     status: "Active",
     name: "Name",
     email: "e@test.com",
-    _doc: {},
+    toObject: () => ({}),
     save: vi.fn(),
     ...overrides,
   };
   return doc;
 }
 
-const ADMIN_CALLER = { user: { id: "caller", role: "admin" } };
-const SUPERADMIN_CALLER = { user: { id: "caller", role: "superadmin" } };
+const ADMIN_CALLER = { user: { id: "caller", role: "admin" }, ip: "1.2.3.4" };
+const SUPERADMIN_CALLER = { user: { id: "caller", role: "superadmin" }, ip: "1.2.3.4" };
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -172,7 +172,7 @@ describe("deleteUser — admin/superadmin protection", () => {
 });
 
 describe("login", () => {
-  const CTX = { ip: "1.2.3.4" };
+  const CTX = { user: null, ip: "1.2.3.4" };
 
   it("rejects a correct password for a deactivated account", async () => {
     mocks.userFindOne.mockResolvedValue(makeUser({ status: "Inactive", password: "hashed" }));
@@ -201,7 +201,7 @@ describe("requestPasswordReset", () => {
   it("is rate limited per IP", async () => {
     mocks.rateLimitAsync.mockResolvedValue(false);
     await expect(
-      userResolvers.Mutation.requestPasswordReset(null, { email: "e@test.com" }, { ip: "1.2.3.4" }),
+      userResolvers.Mutation.requestPasswordReset(null, { email: "e@test.com" }, { user: null, ip: "1.2.3.4" }),
     ).rejects.toThrow(/too many/i);
     expect(mocks.userFindOne).not.toHaveBeenCalled();
   });

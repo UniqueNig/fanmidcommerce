@@ -228,7 +228,8 @@ export default function ProductForm({
     refetchQueries: ["GetProducts"],
   });
 
-  const update = (key: string, val: any) =>
+  type FormKey = keyof typeof form;
+  const update = <K extends FormKey>(key: K, val: (typeof form)[K]) =>
     setForm((f) => ({ ...f, [key]: val }));
 
   // Typing the name auto-fills the slug — until the admin edits the slug.
@@ -827,8 +828,8 @@ export default function ProductForm({
                 rows={2}
                 className={inputClass}
                 style={inputStyle({ resize: "none" })}
-                value={(form as any)[f.key]}
-                onChange={(e) => update(f.key, e.target.value)}
+                value={form[f.key as "materials" | "sizingFit" | "careInstructions"]}
+                onChange={(e) => update(f.key as "materials" | "sizingFit" | "careInstructions", e.target.value)}
                 placeholder={f.placeholder}
               />
             </div>

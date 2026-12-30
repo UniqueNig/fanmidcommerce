@@ -1,6 +1,14 @@
-import mongoose from "mongoose";
+import mongoose, { Document } from "mongoose";
 
-const categorySchema = new mongoose.Schema(
+export interface ICategory extends Document {
+  name: string;
+  slug: string;
+  description: string;
+  createdAt?: Date;
+  updatedAt?: Date;
+}
+
+const categorySchema = new mongoose.Schema<ICategory>(
   {
     name: { type: String, required: true, unique: true }, // "Tops"
     slug: { type: String, required: true, unique: true }, // "tops"
@@ -10,8 +18,11 @@ const categorySchema = new mongoose.Schema(
     timestamps: true,
     toJSON: {
       virtuals: true,
-      transform: (_doc: any, ret: any) => {
-        ret.id = ret._id.toString();
+      transform: (
+        _doc: unknown,
+        ret: Record<string, unknown> & { _id?: { toString(): string }; id?: string; __v?: number },
+      ) => {
+        ret.id = ret._id?.toString();
         delete ret._id;
         delete ret.__v;
       },
@@ -22,8 +33,8 @@ const categorySchema = new mongoose.Schema(
 // export default mongoose.models.Category ||
 //   mongoose.model("Category", categorySchema);
 
-  const categoryModel =
-    mongoose.models["fanmidcommerce-categories"] ||
-    mongoose.model("fanmidcommerce-categories", categorySchema);
+  const categoryModel: mongoose.Model<ICategory> =
+    (mongoose.models["fanmidcommerce-categories"] as mongoose.Model<ICategory>) ||
+    mongoose.model<ICategory>("fanmidcommerce-categories", categorySchema);
 
   export default categoryModel;

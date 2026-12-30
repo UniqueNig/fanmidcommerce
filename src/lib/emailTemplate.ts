@@ -6,6 +6,7 @@
  */
 
 import { siteConfig } from "@/src/config/site";
+import type { IOrder, IOrderItem } from "@/src/models/Order";
 
 const SITE = process.env.NEXT_PUBLIC_SITE_URL || "";
 const ACCENT = "#c8a96e";
@@ -67,7 +68,7 @@ const p = (t: string) =>
 
 // ── Order confirmation ───────────────────────────────────────────────────────
 
-export function renderOrderEmail(order: any): string {
+export function renderOrderEmail(order: IOrder): string {
   const ref = order.paymentReference ?? order._id;
   // Matches what the admin sees in the Orders list (#XXXXXX) so it can be
   // quoted by the customer and found/filtered by an admin.
@@ -75,7 +76,7 @@ export function renderOrderEmail(order: any): string {
 
   const itemRows = (order.items ?? [])
     .map(
-      (i: any) => `
+      (i: IOrderItem) => `
       <tr>
         <td width="56" valign="top" style="padding:10px 0;">
           ${
@@ -155,7 +156,7 @@ const STATUS_COPY: Record<string, { title: string; line: string }> = {
   Failed:     { title: "There was a problem with your order", line: "Something went wrong with your order. Please contact us and we'll help." },
 };
 
-export function renderOrderStatusEmail(order: any, status: string): string {
+export function renderOrderStatusEmail(order: IOrder, status: string): string {
   const orderId = `#${String(order._id ?? "").slice(-6).toUpperCase()}`;
   const c = STATUS_COPY[status] ?? {
     title: `Order update: ${status}`,
@@ -189,7 +190,7 @@ export function renderSetPasswordEmail(name: string, email: string, link: string
 
 // ── Admin: new-order alert ───────────────────────────────────────────────────
 
-export function renderAdminOrderAlert(order: any): string {
+export function renderAdminOrderAlert(order: IOrder): string {
   const orderId = `#${String(order._id ?? "").slice(-6).toUpperCase()}`;
   const inner = `
     ${h2("New order received")}

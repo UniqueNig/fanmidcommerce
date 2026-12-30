@@ -1,14 +1,20 @@
-import mongoose from "mongoose";
+import mongoose, { Document } from "mongoose";
 
-const subscriberSchema = new mongoose.Schema(
+export interface ISubscriber extends Document {
+  email: string;
+  createdAt?: Date;
+  updatedAt?: Date;
+}
+
+const subscriberSchema = new mongoose.Schema<ISubscriber>(
   {
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
   },
   { timestamps: true },
 );
 
-const subscriberModel =
-  mongoose.models["fanmidcommerce-subscribers"] ||
-  mongoose.model("fanmidcommerce-subscribers", subscriberSchema);
+const subscriberModel: mongoose.Model<ISubscriber> =
+  (mongoose.models["fanmidcommerce-subscribers"] as mongoose.Model<ISubscriber>) ||
+  mongoose.model<ISubscriber>("fanmidcommerce-subscribers", subscriberSchema);
 
 export default subscriberModel;

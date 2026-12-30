@@ -6,7 +6,7 @@ import { siteConfig } from "@/src/config/site";
 /** Public, storefront-safe store settings (no secret keys). */
 export async function getStoreSettings() {
   await connectDB();
-  const s: any = await settingsModel.findOne();
+  const s = await settingsModel.findOne();
   return {
     storeName: s?.storeName ?? siteConfig.name,
     whatsapp: s?.whatsapp ?? "",
