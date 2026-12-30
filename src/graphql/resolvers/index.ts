@@ -6,6 +6,7 @@ import { userResolvers } from "./userResolver";
 import { couponResolvers } from "./couponResolver";
 import { contentResolvers } from "./contentResolver";
 import { reviewResolvers } from "./reviewResolver";
+import { paymentIssueResolvers } from "./paymentIssueResolver";
 import { mergeResolvers } from "@graphql-tools/merge";
 
 export const resolvers = mergeResolvers([
@@ -17,4 +18,5 @@ export const resolvers = mergeResolvers([
   couponResolvers,
   contentResolvers,
   reviewResolvers,
+  paymentIssueResolvers,
 ]);

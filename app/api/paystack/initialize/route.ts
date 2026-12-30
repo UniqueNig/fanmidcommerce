@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import { connectDB } from "@/src/lib/db";
 import { recomputeOrderPricing } from "@/src/lib/orders";
+import { getVerifiedUserId } from "@/src/lib/auth";
 import pendingPaymentModel from "@/src/models/PendingPayment";
 import { rateLimitAsync, clientIp } from "@/src/lib/rateLimit";
 import { siteConfig } from "@/src/config/site";
@@ -83,6 +84,7 @@ export async function POST(req: NextRequest) {
 
   const reference = `${siteConfig.paymentRefPrefix}-${Date.now()}-${crypto.randomBytes(4).toString("hex")}`;
   const shippingAddress = { name, email, phone, address, city, state };
+  const contextUserId = await getVerifiedUserId(req);
 
   await pendingPaymentModel.create({
     reference,
@@ -93,6 +95,7 @@ export async function POST(req: NextRequest) {
     couponCode: pricing.couponCode,
     shippingCost: pricing.shippingCost,
     totalAmount: pricing.totalAmount,
+    contextUserId,
   });
 
   const origin = req.headers.get("origin") || process.env.NEXT_PUBLIC_SITE_URL || "";

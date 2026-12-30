@@ -100,10 +100,18 @@ export const orderResolvers = {
       const willRelease = releaseStates.includes(status);
       if (willRelease && !wasReleased) {
         for (const item of order.items) {
-          await productModel.updateOne(
-            { _id: item.product },
-            { $inc: { stock: item.quantity } },
-          );
+          if (item.size) {
+            await productModel.updateOne(
+              { _id: item.product },
+              { $inc: { "sizeStock.$[s].stock": item.quantity, stock: item.quantity } },
+              { arrayFilters: [{ "s.size": item.size }] },
+            );
+          } else {
+            await productModel.updateOne(
+              { _id: item.product },
+              { $inc: { stock: item.quantity } },
+            );
+          }
         }
       }
 
