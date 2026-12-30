@@ -11,24 +11,8 @@ import { trackPurchase } from "@/src/lib/analytics";
 import { siteConfig } from "@/src/config/site";
 
 const VERIFY_AND_CREATE_ORDER = `
-  mutation VerifyPaymentAndCreateOrder(
-    $reference: String!
-    $items: [OrderItemInput!]!
-    $shippingAddress: ShippingAddressInput!
-    $subtotal: Float!
-    $shippingCost: Float!
-    $totalAmount: Float!
-    $couponCode: String
-  ) {
-    verifyPaymentAndCreateOrder(
-      reference: $reference
-      items: $items
-      shippingAddress: $shippingAddress
-      subtotal: $subtotal
-      shippingCost: $shippingCost
-      totalAmount: $totalAmount
-      couponCode: $couponCode
-    ) {
+  mutation VerifyPaymentAndCreateOrder($reference: String!) {
+    verifyPaymentAndCreateOrder(reference: $reference) {
       id
       status
     }
@@ -66,15 +50,7 @@ function OrderSuccessContent() {
       credentials: "include",
       body: JSON.stringify({
         query: VERIFY_AND_CREATE_ORDER,
-        variables: {
-          reference: ref,
-          items: order.items,
-          shippingAddress: order.shippingAddress,
-          subtotal: order.subtotal,
-          shippingCost: order.shippingCost,
-          totalAmount: order.totalAmount,
-          couponCode: order.couponCode ?? null,
-        },
+        variables: { reference: ref },
       }),
     })
       .then((res) => res.json())

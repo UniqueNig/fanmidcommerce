@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
-import { finalizePaidOrder } from "@/src/lib/orders";
+import { finalizePaidOrder, recordPaymentIssue, PermanentFinalizeError } from "@/src/lib/orders";
 
 /**
  * Paystack webhook — the reliable, server-side way to finalize a paid order.
@@ -36,42 +36,22 @@ export async function POST(req: NextRequest) {
   }
 
   const data = event.data ?? {};
-  const meta = data.metadata ?? {};
-
-  let items: any[] = [];
-  try {
-    items = JSON.parse(meta.cart_items ?? "[]");
-  } catch {
-    items = [];
+  if (!data.reference) {
+    return NextResponse.json({ ok: true, skipped: "missing reference" });
   }
 
-  if (!data.reference || items.length === 0) {
-    return NextResponse.json({ ok: true, skipped: "missing reference or items" });
-  }
-
-  const shippingAddress = {
-    name: meta.name ?? "",
-    email: data.customer?.email ?? meta.email ?? "",
-    phone: meta.phone ?? "",
-    address: meta.address ?? "",
-    city: meta.city ?? "",
-    state: meta.state ?? "",
-  };
-
   try {
-    await finalizePaidOrder({
-      reference: data.reference,
-      paidAmountKobo: data.amount,
-      shippingAddress,
-      items: items.map((i: any) => ({ product: i.product, quantity: i.quantity, size: i.size, color: i.color ?? "" })),
-      shippingCost: Number(meta.shippingCost ?? 0),
-      couponCode: meta.couponCode ?? null,
-      contextUserId: null,
-    });
+    await finalizePaidOrder({ reference: data.reference, paidAmountKobo: data.amount });
   } catch (err) {
-    // Log but still 200 — a permanent error (e.g. amount mismatch) shouldn't
-    // trigger endless Paystack retries; the success page is a backup path.
+    if (err instanceof PermanentFinalizeError) {
+      // Will never succeed on retry — acknowledge so Paystack stops, but
+      // flag it for a human instead of silently dropping a captured payment.
+      await recordPaymentIssue(data.reference, err.message, { amount: data.amount });
+      return NextResponse.json({ ok: true, issue: err.message });
+    }
+    // Unknown/transient failure (DB hiccup, etc.) — ask Paystack to retry.
     console.error("Webhook finalize error:", err);
+    return NextResponse.json({ ok: false }, { status: 500 });
   }
 
   return NextResponse.json({ ok: true });

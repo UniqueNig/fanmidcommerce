@@ -3,6 +3,8 @@ import orderModel from "@/src/models/Order";
 import userModel from "@/src/models/User";
 import productModel from "@/src/models/Product";
 import shippingMethodModel from "@/src/models/ShippingMethod";
+import pendingPaymentModel from "@/src/models/PendingPayment";
+import paymentIssueModel from "@/src/models/PaymentIssue";
 import bcrypt from "bcryptjs";
 import { Resend } from "resend";
 import settingsModel from "@/src/models/Settings";
@@ -13,7 +15,16 @@ import {
   renderWelcomeEmail,
   renderAdminOrderAlert,
   renderOrderStatusEmail,
+  renderPaymentIssueAlert,
 } from "@/src/lib/emailTemplate";
+
+/**
+ * Thrown by finalizePaidOrder for failures that will NEVER succeed on retry
+ * (no matching locked checkout session, amount mismatch). Callers should
+ * record these for admin review rather than asking Paystack to retry.
+ * Any other thrown error is assumed transient (DB hiccup, etc.).
+ */
+export class PermanentFinalizeError extends Error {}
 
 const resend = new Resend(process.env.RESEND_API_KEY);
 
@@ -275,18 +286,16 @@ async function saveAddressToUser(
 export type FinalizeInput = {
   reference: string;
   paidAmountKobo: number;
-  shippingAddress: ShippingAddress;
-  items: OrderItemInput[];
-  shippingCost: number;
-  couponCode?: string | null;
   contextUserId?: string | null;
 };
 
 /**
- * Idempotent + race-safe (unique index on paymentReference). Verifies the
- * actually-paid amount against the server-recomputed total, creates the order,
- * decrements stock, and emails a confirmation. Used by BOTH the GraphQL
- * verify mutation and the Paystack webhook.
+ * Idempotent + race-safe (unique index on paymentReference). Looks up the
+ * price/coupon/shipping snapshot locked in at payment-initialization time
+ * (never re-derives pricing from current, possibly-changed DB data), verifies
+ * the actually-paid amount against it, creates the order, decrements stock,
+ * and emails a confirmation. Used by BOTH the GraphQL verify mutation and the
+ * Paystack webhook.
  */
 export async function finalizePaidOrder(
   input: FinalizeInput,
@@ -296,32 +305,36 @@ export async function finalizePaidOrder(
   const existing = await orderModel.findOne({ paymentReference: input.reference });
   if (existing) return { order: existing, created: false };
 
-  const pricing = await recomputeOrderPricing(
-    input.items,
-    input.shippingCost,
-    input.couponCode,
-  );
-
-  const expectedKobo = Math.round(pricing.totalAmount * 100);
-  if (input.paidAmountKobo !== expectedKobo) {
-    throw new Error(
-      "Paid amount does not match the order total. Please contact support with your reference.",
+  const pending = await pendingPaymentModel.findOne({ reference: input.reference }).lean();
+  if (!pending) {
+    throw new PermanentFinalizeError(
+      "No matching checkout session found for this payment reference.",
     );
   }
 
-  const userId = await ensureUser(input.shippingAddress, input.contextUserId);
+  const expectedKobo = Math.round(pending.totalAmount * 100);
+  if (input.paidAmountKobo !== expectedKobo) {
+    throw new PermanentFinalizeError(
+      "Paid amount does not match the locked order total. Please contact support with your reference.",
+    );
+  }
+
+  const userId = await ensureUser(
+    pending.shippingAddress as ShippingAddress,
+    input.contextUserId ?? pending.contextUserId ?? null,
+  );
 
   let order;
   try {
     order = await orderModel.create({
       user: userId,
-      items: pricing.lines,
-      shippingAddress: input.shippingAddress,
-      subtotal: pricing.subtotal,
-      discount: pricing.discount,
-      couponCode: pricing.couponCode,
-      shippingCost: pricing.shippingCost,
-      totalAmount: pricing.totalAmount,
+      items: pending.items,
+      shippingAddress: pending.shippingAddress,
+      subtotal: pending.subtotal,
+      discount: pending.discount,
+      couponCode: pending.couponCode,
+      shippingCost: pending.shippingCost,
+      totalAmount: pending.totalAmount,
       paymentMethod: "Paystack",
       paymentReference: input.reference,
       isPaid: true,
@@ -343,17 +356,46 @@ export async function finalizePaidOrder(
   // step is isolated — one failing must never break the others. The email is
   // AWAITED so it actually sends before the serverless function freezes.
   try {
-    await reduceStockAfterPayment(pricing.lines);
+    await reduceStockAfterPayment(pending.items);
   } catch (e) {
     console.error("Stock decrement failed:", e);
   }
   try {
-    await saveAddressToUser(userId, input.shippingAddress);
+    await saveAddressToUser(userId, pending.shippingAddress as ShippingAddress);
   } catch (e) {
     console.error("Address save failed:", e);
   }
-  await sendOrderConfirmation(order, input.shippingAddress.email);
+  await sendOrderConfirmation(order, (pending.shippingAddress as ShippingAddress).email);
   await notifyAdminOfOrder(order);
+  await pendingPaymentModel.deleteOne({ reference: input.reference });
 
   return { order, created: true };
+}
+
+/**
+ * A payment Paystack actually captured but that finalizePaidOrder rejected
+ * for good (PermanentFinalizeError) — saved for admin review instead of
+ * silently dropped, plus a best-effort email alert.
+ */
+export async function recordPaymentIssue(
+  reference: string,
+  reason: string,
+  details?: unknown,
+) {
+  await connectDB();
+  await paymentIssueModel.create({ reference, reason, details });
+  try {
+    const settings: any = await settingsModel.findOne();
+    const to = mailTo(settings?.contactEmail || process.env.CONTACT_EMAIL || "");
+    if (!to) return;
+    const r = await resend.emails.send({
+      from: MAIL_FROM,
+      to,
+      subject: `Payment needs review — ${reference}`,
+      html: renderPaymentIssueAlert(reference, reason),
+    });
+    if (r.error) console.error("Payment issue alert rejected:", r.error);
+  } catch (err) {
+    console.error("Payment issue alert error:", err);
+  }
 }

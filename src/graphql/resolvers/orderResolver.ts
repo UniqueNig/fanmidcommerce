@@ -54,7 +54,7 @@ export const orderResolvers = {
     // race-safe) finalizePaidOrder — the same path the webhook uses.
     verifyPaymentAndCreateOrder: async (
       _: unknown,
-      { reference, items, shippingAddress, shippingCost, couponCode }: any,
+      { reference }: { reference: string },
       context: any,
     ) => {
       await connectDB();
@@ -63,7 +63,7 @@ export const orderResolvers = {
       if (!secret) throw new Error("Paystack secret not configured");
 
       const verifyRes = await fetch(
-        `https://api.paystack.co/transaction/verify/${reference}`,
+        `https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`,
         { headers: { Authorization: `Bearer ${secret}` } },
       );
       const verifyData = await verifyRes.json();
@@ -74,10 +74,6 @@ export const orderResolvers = {
       const { order } = await finalizePaidOrder({
         reference,
         paidAmountKobo: verifyData.data.amount,
-        shippingAddress,
-        items,
-        shippingCost,
-        couponCode,
         contextUserId: context.user?.id ?? null,
       });
 

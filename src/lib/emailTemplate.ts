@@ -207,6 +207,21 @@ export function renderAdminOrderAlert(order: any): string {
   return shell(inner, `New order ${orderId} — ${naira(order.totalAmount)}`);
 }
 
+export function renderPaymentIssueAlert(reference: string, reason: string): string {
+  const inner = `
+    ${h2("A payment needs review")}
+    ${p("Paystack confirmed a payment that couldn't be turned into an order automatically.")}
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:8px 0;background:#0d0d0d;border:1px solid rgba(255,255,255,0.08);border-radius:6px;">
+      <tr><td style="padding:16px 18px;color:#cccccc;font-size:13px;line-height:1.9;">
+        <strong style="color:#ffffff;">Reference:</strong> <span style="color:${ACCENT};">${reference}</span><br/>
+        <strong style="color:#ffffff;">Reason:</strong> ${reason}
+      </td></tr>
+    </table>
+    ${p("Check the Paystack dashboard and the Payment Issues list before refunding or manually creating the order.")}
+  `;
+  return shell(inner, `Payment needs review — ${reference}`);
+}
+
 // ── Newsletter welcome ───────────────────────────────────────────────────────
 
 export function renderSubscribeEmail(): string {
