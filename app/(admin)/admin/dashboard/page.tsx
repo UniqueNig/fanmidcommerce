@@ -66,7 +66,9 @@ export default function DashboardPage() {
     setLoading(false);
   };
 
-  useEffect(() => { fetchData(); }, []);
+  useEffect(() => {
+    queueMicrotask(() => { fetchData(); });
+  }, []);
 
   const totalRevenue = orders.filter(o => o.isPaid).reduce((sum, o) => sum + o.totalAmount, 0);
   const recentOrders = [...orders].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()).slice(0, 5);
@@ -89,7 +91,7 @@ export default function DashboardPage() {
             Good morning, {adminName || "Admin"} 👋
           </h2>
           <p className="text-sm font-['DM_Sans'] mt-1" style={{ color: "var(--text-muted)" }}>
-            Here's what's happening with your store today.
+            Here&apos;s what&apos;s happening with your store today.
           </p>
         </div>
         <button onClick={fetchData}

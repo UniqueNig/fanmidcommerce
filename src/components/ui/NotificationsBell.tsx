@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { Bell, Package } from "lucide-react";
 import { authHeaderValue } from "@/src/lib/clientAuth";
@@ -30,17 +30,35 @@ const dot = (status: string) =>
 const activityTime = (o: OrderLite) =>
   new Date(o.updatedAt || o.createdAt).getTime();
 
+const seenAtEventName = (key: string) => `fanmid-notif-seen:${key}`;
+
+const getSeenAt = (key: string) => {
+  const v = localStorage.getItem(key);
+  return v ? Number(v) : 0;
+};
+
+const subscribeSeenAt = (key: string) => (callback: () => void) => {
+  const handler = (e: StorageEvent) => {
+    if (e.key === key) callback();
+  };
+  window.addEventListener("storage", handler);
+  window.addEventListener(seenAtEventName(key), callback);
+  return () => {
+    window.removeEventListener("storage", handler);
+    window.removeEventListener(seenAtEventName(key), callback);
+  };
+};
+
 export default function NotificationsBell({ role }: { role: Role }) {
   const [open, setOpen] = useState(false);
   const [orders, setOrders] = useState<OrderLite[]>([]);
-  const [seenAt, setSeenAt] = useState(0);
   const ref = useRef<HTMLDivElement>(null);
   const SEEN_KEY = `fanmid_notif_seen_${role}`;
-
-  useEffect(() => {
-    const v = localStorage.getItem(SEEN_KEY);
-    if (v) setSeenAt(Number(v));
-  }, [SEEN_KEY]);
+  const seenAt = useSyncExternalStore(
+    subscribeSeenAt(SEEN_KEY),
+    () => getSeenAt(SEEN_KEY),
+    () => 0,
+  );
 
   useEffect(() => {
     fetch("/api/graphql", {
@@ -63,9 +81,8 @@ export default function NotificationsBell({ role }: { role: Role }) {
   }, []);
 
   const markRead = () => {
-    const now = Date.now();
-    setSeenAt(now);
-    localStorage.setItem(SEEN_KEY, String(now));
+    localStorage.setItem(SEEN_KEY, String(Date.now()));
+    window.dispatchEvent(new Event(seenAtEventName(SEEN_KEY)));
   };
 
   const toggleOpen = () => {

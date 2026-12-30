@@ -1,7 +1,43 @@
-import mongoose from "mongoose";
+import mongoose, { Document, Types } from "mongoose";
+import type { ICategory } from "@/src/models/Category";
 
-const productSchema = new mongoose.Schema(
-  {
+export interface ISizeStock {
+  size?: string;
+  stock: number;
+}
+
+export interface IProductColor {
+  name?: string;
+  hex: string;
+  images: string[];
+}
+
+export interface IProduct extends Document {
+  name: string;
+  slug?: string;
+  description: string;
+  price: number;
+  image?: string;
+  images: string[];
+  stock: number;
+  sizeStock: Types.DocumentArray<ISizeStock>;
+  colors: Types.DocumentArray<IProductColor>;
+  sizes: string[];
+  sizeGuide: "clothing" | "footwear" | "none";
+  materials: string;
+  sizingFit: string;
+  careInstructions: string;
+  category: Types.ObjectId | ICategory;
+  isNew: boolean;
+  createdBy?: Types.ObjectId;
+  createdAt?: Date;
+  updatedAt?: Date;
+}
+
+// `isNew` collides with Document's own reserved `isNew` property; the schema
+// still works correctly at runtime (see suppressReservedKeysWarning below),
+// so the definition is cast past that compile-time exclusion.
+const productSchemaDefinition = {
     name: { type: String, required: true },
     // SEO-friendly URL identifier, e.g. "minimalist-leather-jacket".
     // unique → no two products can share a slug.
@@ -57,7 +93,10 @@ const productSchema = new mongoose.Schema(
       ref: "fanmidcommerce-users",
     },
     // ← remove the manual createdAt field, timestamps handles it
-  },
+  } as mongoose.SchemaDefinition<IProduct>;
+
+const productSchema = new mongoose.Schema<IProduct>(
+  productSchemaDefinition,
   {
     timestamps: true, // ← adds createdAt + updatedAt automatically
     // `isNew` is technically a reserved Mongoose key; it works correctly here
@@ -65,8 +104,11 @@ const productSchema = new mongoose.Schema(
     suppressReservedKeysWarning: true,
     toJSON: {
       virtuals: true,
-      transform: (_doc: any, ret: any) => {
-        ret.id = ret._id.toString();
+      transform: (
+        _doc: unknown,
+        ret: Record<string, unknown> & { _id?: { toString(): string }; id?: string; __v?: number },
+      ) => {
+        ret.id = ret._id?.toString();
         delete ret._id;
         delete ret.__v;
       },
@@ -74,8 +116,8 @@ const productSchema = new mongoose.Schema(
   },
 );
 
-const productModel =
-  mongoose.models["fanmidcommerce-products"] ||
-  mongoose.model("fanmidcommerce-products", productSchema);
+const productModel: mongoose.Model<IProduct> =
+  (mongoose.models["fanmidcommerce-products"] as mongoose.Model<IProduct>) ||
+  mongoose.model<IProduct>("fanmidcommerce-products", productSchema);
 
 export default productModel;

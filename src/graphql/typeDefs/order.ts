@@ -67,25 +67,7 @@ const orderType = gql`
   }
 
   type Mutation {
-    createOrder(
-      items: [OrderItemInput!]!
-      shippingAddress: ShippingAddressInput!
-      subtotal: Float!
-      shippingCost: Float!
-      totalAmount: Float!
-      paymentReference: String
-      couponCode: String
-    ): Order!
-
-    verifyPaymentAndCreateOrder(
-      reference: String!
-      items: [OrderItemInput!]!
-      shippingAddress: ShippingAddressInput!
-      subtotal: Float!
-      shippingCost: Float!
-      totalAmount: Float!
-      couponCode: String
-    ): Order!
+    verifyPaymentAndCreateOrder(reference: String!): Order!
 
     updateOrderStatus(id: ID!, status: String!): Order!
   }

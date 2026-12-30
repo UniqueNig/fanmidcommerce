@@ -6,6 +6,7 @@
  */
 
 import { siteConfig } from "@/src/config/site";
+import type { IOrder, IOrderItem } from "@/src/models/Order";
 
 const SITE = process.env.NEXT_PUBLIC_SITE_URL || "";
 const ACCENT = "#c8a96e";
@@ -67,7 +68,7 @@ const p = (t: string) =>
 
 // ── Order confirmation ───────────────────────────────────────────────────────
 
-export function renderOrderEmail(order: any): string {
+export function renderOrderEmail(order: IOrder): string {
   const ref = order.paymentReference ?? order._id;
   // Matches what the admin sees in the Orders list (#XXXXXX) so it can be
   // quoted by the customer and found/filtered by an admin.
@@ -75,7 +76,7 @@ export function renderOrderEmail(order: any): string {
 
   const itemRows = (order.items ?? [])
     .map(
-      (i: any) => `
+      (i: IOrderItem) => `
       <tr>
         <td width="56" valign="top" style="padding:10px 0;">
           ${
@@ -155,7 +156,7 @@ const STATUS_COPY: Record<string, { title: string; line: string }> = {
   Failed:     { title: "There was a problem with your order", line: "Something went wrong with your order. Please contact us and we'll help." },
 };
 
-export function renderOrderStatusEmail(order: any, status: string): string {
+export function renderOrderStatusEmail(order: IOrder, status: string): string {
   const orderId = `#${String(order._id ?? "").slice(-6).toUpperCase()}`;
   const c = STATUS_COPY[status] ?? {
     title: `Order update: ${status}`,
@@ -172,25 +173,24 @@ export function renderOrderStatusEmail(order: any, status: string): string {
 
 // ── Welcome (auto-created account) ───────────────────────────────────────────
 
-export function renderWelcomeEmail(name: string, email: string, password: string): string {
+export function renderSetPasswordEmail(name: string, email: string, link: string): string {
   const inner = `
     ${h2(`Welcome, ${name}`)}
     ${p("An account was created for you when you placed your order, so you can track orders and check out faster next time.")}
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:8px 0 4px;background:#0d0d0d;border:1px solid rgba(255,255,255,0.08);border-radius:6px;">
       <tr><td style="padding:16px 18px;color:#cccccc;font-size:13px;line-height:1.8;">
-        <strong style="color:#ffffff;">Email:</strong> ${email}<br/>
-        <strong style="color:#ffffff;">Temporary password:</strong> <span style="color:${ACCENT};font-family:monospace;">${password}</span>
+        <strong style="color:#ffffff;">Email:</strong> ${email}
       </td></tr>
     </table>
-    ${p("Please sign in and change your password after your first login.")}
-    ${button("Log In", SITE ? `${SITE}/login` : "")}
+    ${p("Set a password to sign in. This link expires in 1 hour.")}
+    ${button("Set Your Password", link)}
   `;
-  return shell(inner, `Your ${BRAND} account details`);
+  return shell(inner, `Set a password for your ${BRAND} account`);
 }
 
 // ── Admin: new-order alert ───────────────────────────────────────────────────
 
-export function renderAdminOrderAlert(order: any): string {
+export function renderAdminOrderAlert(order: IOrder): string {
   const orderId = `#${String(order._id ?? "").slice(-6).toUpperCase()}`;
   const inner = `
     ${h2("New order received")}
@@ -205,6 +205,21 @@ export function renderAdminOrderAlert(order: any): string {
     ${button("Open Orders", SITE ? `${SITE}/admin/orders` : "")}
   `;
   return shell(inner, `New order ${orderId} — ${naira(order.totalAmount)}`);
+}
+
+export function renderPaymentIssueAlert(reference: string, reason: string): string {
+  const inner = `
+    ${h2("A payment needs review")}
+    ${p("Paystack confirmed a payment that couldn't be turned into an order automatically.")}
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:8px 0;background:#0d0d0d;border:1px solid rgba(255,255,255,0.08);border-radius:6px;">
+      <tr><td style="padding:16px 18px;color:#cccccc;font-size:13px;line-height:1.9;">
+        <strong style="color:#ffffff;">Reference:</strong> <span style="color:${ACCENT};">${reference}</span><br/>
+        <strong style="color:#ffffff;">Reason:</strong> ${reason}
+      </td></tr>
+    </table>
+    ${p("Check the Paystack dashboard and the Payment Issues list before refunding or manually creating the order.")}
+  `;
+  return shell(inner, `Payment needs review — ${reference}`);
 }
 
 // ── Newsletter welcome ───────────────────────────────────────────────────────

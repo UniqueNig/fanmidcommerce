@@ -1,6 +1,17 @@
-import mongoose from "mongoose";
+import mongoose, { Document } from "mongoose";
 
-const couponSchema = new mongoose.Schema(
+export interface ICoupon extends Document {
+  code: string;
+  type: "percent" | "fixed";
+  value: number;
+  minSubtotal: number;
+  active: boolean;
+  expiresAt: Date | null;
+  createdAt?: Date;
+  updatedAt?: Date;
+}
+
+const couponSchema = new mongoose.Schema<ICoupon>(
   {
     // The code customers type, stored uppercased for case-insensitive matching.
     code: { type: String, required: true, unique: true, uppercase: true, trim: true },
@@ -22,8 +33,11 @@ const couponSchema = new mongoose.Schema(
   {
     timestamps: true,
     toJSON: {
-      transform: (_doc: any, ret: any) => {
-        ret.id = ret._id.toString();
+      transform: (
+        _doc: unknown,
+        ret: Record<string, unknown> & { _id?: { toString(): string }; id?: string; __v?: number },
+      ) => {
+        ret.id = ret._id?.toString();
         delete ret._id;
         delete ret.__v;
       },
@@ -31,8 +45,8 @@ const couponSchema = new mongoose.Schema(
   },
 );
 
-const couponModel =
-  mongoose.models["fanmidcommerce-coupons"] ||
-  mongoose.model("fanmidcommerce-coupons", couponSchema);
+const couponModel: mongoose.Model<ICoupon> =
+  (mongoose.models["fanmidcommerce-coupons"] as mongoose.Model<ICoupon>) ||
+  mongoose.model<ICoupon>("fanmidcommerce-coupons", couponSchema);
 
 export default couponModel;

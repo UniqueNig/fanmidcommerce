@@ -11,24 +11,8 @@ import { trackPurchase } from "@/src/lib/analytics";
 import { siteConfig } from "@/src/config/site";
 
 const VERIFY_AND_CREATE_ORDER = `
-  mutation VerifyPaymentAndCreateOrder(
-    $reference: String!
-    $items: [OrderItemInput!]!
-    $shippingAddress: ShippingAddressInput!
-    $subtotal: Float!
-    $shippingCost: Float!
-    $totalAmount: Float!
-    $couponCode: String
-  ) {
-    verifyPaymentAndCreateOrder(
-      reference: $reference
-      items: $items
-      shippingAddress: $shippingAddress
-      subtotal: $subtotal
-      shippingCost: $shippingCost
-      totalAmount: $totalAmount
-      couponCode: $couponCode
-    ) {
+  mutation VerifyPaymentAndCreateOrder($reference: String!) {
+    verifyPaymentAndCreateOrder(reference: $reference) {
       id
       status
     }
@@ -47,14 +31,16 @@ function OrderSuccessContent() {
 
   useEffect(() => {
     if (!ref) {
-      setStatus("error");
-      setErrorMsg("No payment reference found.");
+      queueMicrotask(() => {
+        setStatus("error");
+        setErrorMsg("No payment reference found.");
+      });
       return;
     }
 
     const pending = localStorage.getItem("pending_order");
     if (!pending) {
-      setStatus("success");
+      queueMicrotask(() => setStatus("success"));
       return;
     }
 
@@ -66,15 +52,7 @@ function OrderSuccessContent() {
       credentials: "include",
       body: JSON.stringify({
         query: VERIFY_AND_CREATE_ORDER,
-        variables: {
-          reference: ref,
-          items: order.items,
-          shippingAddress: order.shippingAddress,
-          subtotal: order.subtotal,
-          shippingCost: order.shippingCost,
-          totalAmount: order.totalAmount,
-          couponCode: order.couponCode ?? null,
-        },
+        variables: { reference: ref },
       }),
     })
       .then((res) => res.json())
@@ -85,7 +63,10 @@ function OrderSuccessContent() {
           reference: ref,
           value: order.totalAmount ?? 0,
           items: Array.isArray(order.items)
-            ? order.items.reduce((n: number, i: any) => n + (i.quantity ?? 0), 0)
+            ? order.items.reduce(
+                (n: number, i: { quantity?: number }) => n + (i.quantity ?? 0),
+                0,
+              )
             : 0,
         });
         localStorage.removeItem("pending_order");
@@ -109,7 +90,7 @@ function OrderSuccessContent() {
               Confirming your order...
             </h1>
             <p className="text-sm font-['DM_Sans']" style={{ color: "var(--text-muted)" }}>
-              Please don't close this page.
+              Please don&apos;t close this page.
             </p>
           </div>
         </>
@@ -123,7 +104,7 @@ function OrderSuccessContent() {
               Order Confirmed!
             </h1>
             <p className="text-sm font-['DM_Sans']" style={{ color: "var(--text-muted)" }}>
-              Thank you for your purchase. We'll process your order shortly.
+              Thank you for your purchase. We&apos;ll process your order shortly.
             </p>
           </div>
           {ref && (

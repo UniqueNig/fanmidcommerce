@@ -28,7 +28,7 @@ export default function AdminGuard({ children }: { children: React.ReactNode }) 
         return;
       }
 
-      setAuthorized(true);
+      queueMicrotask(() => setAuthorized(true));
 
       const timeout = setTimeout(() => {
         document.cookie = `${tokenName}=; Max-Age=0; path=/`;

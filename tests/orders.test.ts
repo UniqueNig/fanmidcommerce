@@ -15,6 +15,11 @@ const mocks = vi.hoisted(() => ({
   settingsFindOne: vi.fn(),
   emailSend: vi.fn(),
   evaluateCoupon: vi.fn(),
+  pendingPaymentFindOne: vi.fn(),
+  pendingPaymentCreate: vi.fn(),
+  pendingPaymentDeleteOne: vi.fn(),
+  paymentIssueCreate: vi.fn(),
+  generatePasswordResetToken: vi.fn(),
 }));
 
 vi.mock("@/src/lib/db", () => ({ connectDB: vi.fn() }));
@@ -50,11 +55,28 @@ vi.mock("@/src/models/Settings", () => ({
 
 vi.mock("@/src/lib/coupon", () => ({ evaluateCoupon: mocks.evaluateCoupon }));
 
+vi.mock("@/src/lib/auth", () => ({
+  generatePasswordResetToken: mocks.generatePasswordResetToken,
+}));
+
+vi.mock("@/src/models/PendingPayment", () => ({
+  default: {
+    findOne: mocks.pendingPaymentFindOne,
+    create: mocks.pendingPaymentCreate,
+    deleteOne: mocks.pendingPaymentDeleteOne,
+  },
+}));
+
+vi.mock("@/src/models/PaymentIssue", () => ({
+  default: { create: mocks.paymentIssueCreate },
+}));
+
 vi.mock("@/src/lib/emailTemplate", () => ({
   renderOrderEmail: () => "<html></html>",
-  renderWelcomeEmail: () => "<html></html>",
+  renderSetPasswordEmail: (_name: string, _email: string, link: string) => `<a href="${link}">set</a>`,
   renderAdminOrderAlert: () => "<html></html>",
   renderOrderStatusEmail: () => "<html></html>",
+  renderPaymentIssueAlert: () => "<html></html>",
 }));
 
 vi.mock("resend", () => ({
@@ -63,10 +85,37 @@ vi.mock("resend", () => ({
   },
 }));
 
-const { recomputeOrderPricing, finalizePaidOrder, reduceStockAfterPayment } =
-  await import("@/src/lib/orders");
+const {
+  recomputeOrderPricing,
+  finalizePaidOrder,
+  reduceStockAfterPayment,
+  recordPaymentIssue,
+  PermanentFinalizeError,
+} = await import("@/src/lib/orders");
 
 const PRODUCT = { _id: "p1", name: "Tee", price: 5000, image: "tee.png" };
+
+const LOCKED_SHIPPING_ADDRESS = {
+  name: "A",
+  email: "a@test.com",
+  phone: "",
+  address: "",
+  city: "",
+  state: "",
+};
+
+// Price/coupon/shipping locked in at payment-initialization time (₦13,000 total).
+const LOCKED_PENDING_PAYMENT = {
+  reference: "ref-1",
+  shippingAddress: LOCKED_SHIPPING_ADDRESS,
+  items: [{ product: "p1", name: "Tee", image: "tee.png", price: 5000, quantity: 2, size: "", color: "" }],
+  subtotal: 10000,
+  discount: 0,
+  couponCode: null,
+  shippingCost: 3000,
+  totalAmount: 13000,
+  contextUserId: null,
+};
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -75,6 +124,10 @@ beforeEach(() => {
   mocks.settingsFindOne.mockResolvedValue(null);
   mocks.emailSend.mockResolvedValue({ error: null });
   mocks.orderCreate.mockResolvedValue({ _id: "o1", paymentReference: "ref-1" });
+  mocks.pendingPaymentFindOne.mockReturnValue(chainable(LOCKED_PENDING_PAYMENT));
+  mocks.pendingPaymentDeleteOne.mockResolvedValue({});
+  mocks.paymentIssueCreate.mockResolvedValue({});
+  mocks.generatePasswordResetToken.mockReturnValue("set-password-token");
 });
 
 describe("recomputeOrderPricing", () => {
@@ -106,34 +159,45 @@ describe("recomputeOrderPricing", () => {
   });
 });
 
-describe("finalizePaidOrder — amount verification", () => {
-  it("creates the order when the paid amount matches the server-computed total", async () => {
+describe("finalizePaidOrder — locked-price verification", () => {
+  it("creates the order from the locked snapshot when the paid amount matches it", async () => {
     mocks.orderFindOne.mockResolvedValue(null);
     const { order, created } = await finalizePaidOrder({
       reference: "ref-1",
-      paidAmountKobo: 1300000, // ₦13,000 in kobo = (10000 subtotal + 3000 shipping) * 100
-      shippingAddress: { name: "A", email: "a@test.com", phone: "", address: "", city: "", state: "" },
-      items: [{ product: "p1", quantity: 2 }],
-      shippingCost: 3000,
+      paidAmountKobo: 1300000, // the LOCKED total (₦13,000), not a live recompute
       contextUserId: "u1",
     });
     expect(created).toBe(true);
     expect(order).toBeTruthy();
     expect(mocks.orderCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.orderCreate.mock.calls[0][0]).toMatchObject({
+      subtotal: 10000,
+      shippingCost: 3000,
+      totalAmount: 13000,
+    });
+    // The locked snapshot is consumed once the order is created.
+    expect(mocks.pendingPaymentDeleteOne).toHaveBeenCalledWith({ reference: "ref-1" });
   });
 
-  it("rejects a paid amount that does not match the server-computed total", async () => {
+  it("rejects a paid amount that does not match the locked total, without creating an order", async () => {
     mocks.orderFindOne.mockResolvedValue(null);
     await expect(
       finalizePaidOrder({
-        reference: "ref-2",
-        paidAmountKobo: 100, // way too low vs the real ₦13,000 total
-        shippingAddress: { name: "A", email: "a@test.com", phone: "", address: "", city: "", state: "" },
-        items: [{ product: "p1", quantity: 2 }],
-        shippingCost: 3000,
+        reference: "ref-1",
+        paidAmountKobo: 100, // way too low vs the locked ₦13,000 total
         contextUserId: "u1",
       }),
-    ).rejects.toThrow(/does not match/);
+    ).rejects.toThrow(PermanentFinalizeError);
+    expect(mocks.orderCreate).not.toHaveBeenCalled();
+  });
+
+  it("rejects with a permanent error when no locked checkout session matches the reference", async () => {
+    mocks.orderFindOne.mockResolvedValue(null);
+    mocks.pendingPaymentFindOne.mockReturnValue(chainable(null));
+
+    await expect(
+      finalizePaidOrder({ reference: "unknown-ref", paidAmountKobo: 1300000 }),
+    ).rejects.toThrow(PermanentFinalizeError);
     expect(mocks.orderCreate).not.toHaveBeenCalled();
   });
 });
@@ -146,9 +210,6 @@ describe("finalizePaidOrder — idempotency / duplicate reference", () => {
     const { order, created } = await finalizePaidOrder({
       reference: "ref-dup",
       paidAmountKobo: 1300000,
-      shippingAddress: { name: "A", email: "a@test.com", phone: "", address: "", city: "", state: "" },
-      items: [{ product: "p1", quantity: 2 }],
-      shippingCost: 3000,
       contextUserId: "u1",
     });
 
@@ -170,14 +231,44 @@ describe("finalizePaidOrder — idempotency / duplicate reference", () => {
     const { order, created } = await finalizePaidOrder({
       reference: "ref-race",
       paidAmountKobo: 1300000,
-      shippingAddress: { name: "A", email: "a@test.com", phone: "", address: "", city: "", state: "" },
-      items: [{ product: "p1", quantity: 2 }],
-      shippingCost: 3000,
       contextUserId: "u1",
     });
 
     expect(created).toBe(false);
     expect(order).toBe(winner);
+  });
+});
+
+describe("finalizePaidOrder — guest account creation", () => {
+  it("never emails a plaintext password, and sends a set-password link instead", async () => {
+    mocks.orderFindOne.mockResolvedValue(null);
+    mocks.userFindOne.mockResolvedValue(null); // no existing account for this email
+    mocks.userCreate.mockResolvedValue({ _id: "new-guest-id" });
+
+    await finalizePaidOrder({ reference: "ref-1", paidAmountKobo: 1300000 });
+
+    expect(mocks.userCreate).toHaveBeenCalledTimes(1);
+    const createArgs = mocks.userCreate.mock.calls[0][0];
+    // The stored password must not be the plaintext value anyone was told —
+    // nobody is told anything, so there's nothing recognizable to assert
+    // against here beyond "it's a bcrypt hash", which bcrypt.hash guarantees.
+    expect(createArgs.password).toBeTypeOf("string");
+
+    expect(mocks.generatePasswordResetToken).toHaveBeenCalledWith("new-guest-id");
+    const setPasswordCall = mocks.emailSend.mock.calls.find((c) =>
+      String(c[0].html).includes("set-password-token"),
+    );
+    expect(setPasswordCall).toBeTruthy();
+    expect(setPasswordCall?.[0].html).not.toContain(createArgs.password);
+  });
+});
+
+describe("recordPaymentIssue", () => {
+  it("saves a review record for a payment that was captured but could not be finalized", async () => {
+    await recordPaymentIssue("ref-bad", "Paid amount does not match the locked order total.");
+    expect(mocks.paymentIssueCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ reference: "ref-bad", reason: expect.any(String) }),
+    );
   });
 });
 

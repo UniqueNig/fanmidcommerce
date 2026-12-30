@@ -1,6 +1,17 @@
-import mongoose from "mongoose";
+import mongoose, { Document, Types } from "mongoose";
 
-const reviewSchema = new mongoose.Schema(
+export interface IReview extends Document {
+  product: Types.ObjectId;
+  productName: string;
+  user: Types.ObjectId;
+  name: string;
+  rating: number;
+  comment: string;
+  createdAt?: Date;
+  updatedAt?: Date;
+}
+
+const reviewSchema = new mongoose.Schema<IReview>(
   {
     product: {
       type: mongoose.Schema.Types.ObjectId,
@@ -23,8 +34,8 @@ const reviewSchema = new mongoose.Schema(
 // One review per user per product (re-submitting updates the existing one).
 reviewSchema.index({ product: 1, user: 1 }, { unique: true });
 
-const reviewModel =
-  mongoose.models["fanmidcommerce-reviews"] ||
-  mongoose.model("fanmidcommerce-reviews", reviewSchema);
+const reviewModel: mongoose.Model<IReview> =
+  (mongoose.models["fanmidcommerce-reviews"] as mongoose.Model<IReview>) ||
+  mongoose.model<IReview>("fanmidcommerce-reviews", reviewSchema);
 
 export default reviewModel;

@@ -1,6 +1,15 @@
-import mongoose from "mongoose";
+import mongoose, { Document } from "mongoose";
 
-const teamMemberSchema = new mongoose.Schema(
+export interface ITeamMember extends Document {
+  name: string;
+  role: string;
+  image: string;
+  sortOrder: number;
+  createdAt?: Date;
+  updatedAt?: Date;
+}
+
+const teamMemberSchema = new mongoose.Schema<ITeamMember>(
   {
     name: { type: String, required: true },
     role: { type: String, default: "" },
@@ -10,8 +19,8 @@ const teamMemberSchema = new mongoose.Schema(
   { timestamps: true },
 );
 
-const teamMemberModel =
-  mongoose.models["fanmidcommerce-team"] ||
-  mongoose.model("fanmidcommerce-team", teamMemberSchema);
+const teamMemberModel: mongoose.Model<ITeamMember> =
+  (mongoose.models["fanmidcommerce-team"] as mongoose.Model<ITeamMember>) ||
+  mongoose.model<ITeamMember>("fanmidcommerce-team", teamMemberSchema);
 
 export default teamMemberModel;

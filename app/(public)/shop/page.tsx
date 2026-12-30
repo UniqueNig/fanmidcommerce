@@ -99,7 +99,7 @@ export default function ShopPage() {
 
   // Any filter/sort change should send us back to page 1.
   useEffect(() => {
-    setCurrentPage(1);
+    queueMicrotask(() => setCurrentPage(1));
   }, [selectedCategory, priceRange, selectedSizes, sortBy]);
 
   const { data: catData } = useQuery<CategoriesData>(GET_CATEGORIES);

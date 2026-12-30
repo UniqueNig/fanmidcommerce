@@ -155,7 +155,7 @@ export default function AdminAdminsPage() {
               <div>
                 <label className={labelClass} style={{ color: "var(--text-muted)" }}>Role</label>
                 <select value={newAdmin.role}
-                  onChange={(e) => setNewAdmin((p) => ({ ...p, role: e.target.value as any }))}
+                  onChange={(e) => setNewAdmin((p) => ({ ...p, role: e.target.value as "admin" | "superadmin" }))}
                   className={inputClass} style={inputStyle}>
                   <option value="admin">Admin</option>
                   <option value="superadmin">Super Admin</option>

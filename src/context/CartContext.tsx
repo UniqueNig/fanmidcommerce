@@ -61,13 +61,15 @@ export function CartProvider({ children }: { children: ReactNode }) {
 
   // Load from localStorage on mount
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem(STORAGE_KEY);
-      if (stored) setItems(JSON.parse(stored));
-    } catch {
-      // ignore parse errors
-    }
-    setHydrated(true);
+    queueMicrotask(() => {
+      try {
+        const stored = localStorage.getItem(STORAGE_KEY);
+        if (stored) setItems(JSON.parse(stored));
+      } catch {
+        // ignore parse errors
+      }
+      setHydrated(true);
+    });
   }, []);
 
   // Persist to localStorage whenever items change (after hydration)

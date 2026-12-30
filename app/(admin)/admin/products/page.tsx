@@ -56,8 +56,10 @@ export default function AdminProductsPage() {
 
   // Seed the search box from ?q= (used by the admin header search).
   useEffect(() => {
-    const q = new URLSearchParams(window.location.search).get("q");
-    if (q) setSearch(q);
+    queueMicrotask(() => {
+      const q = new URLSearchParams(window.location.search).get("q");
+      if (q) setSearch(q);
+    });
   }, []);
 
   // ── Fetch ──────────────────────────────────────────────────────────────
@@ -72,7 +74,7 @@ export default function AdminProductsPage() {
     refetchQueries: ["GetProducts"],
   });
 
-  const products: any[] = data?.products ?? [];
+  const products: ProductsData["products"] = data?.products ?? [];
 
   // ── CHANGE THIS (search filter) ────────────────────────────────────────
   const filtered = products.filter(

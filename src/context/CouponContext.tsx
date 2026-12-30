@@ -65,13 +65,15 @@ export function CouponProvider({ children }: { children: ReactNode }) {
   }, [coupon]);
 
   useEffect(() => {
-    try {
-      const s = localStorage.getItem(STORAGE_KEY);
-      if (s) setCoupon(JSON.parse(s));
-    } catch {
-      /* ignore */
-    }
-    setHydrated(true);
+    queueMicrotask(() => {
+      try {
+        const s = localStorage.getItem(STORAGE_KEY);
+        if (s) setCoupon(JSON.parse(s));
+      } catch {
+        /* ignore */
+      }
+      setHydrated(true);
+    });
   }, []);
 
   useEffect(() => {

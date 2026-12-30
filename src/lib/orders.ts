@@ -1,19 +1,35 @@
 import { connectDB } from "@/src/lib/db";
 import orderModel from "@/src/models/Order";
+import type { IOrder } from "@/src/models/Order";
 import userModel from "@/src/models/User";
+import type { IAddress } from "@/src/models/User";
 import productModel from "@/src/models/Product";
 import shippingMethodModel from "@/src/models/ShippingMethod";
+import pendingPaymentModel from "@/src/models/PendingPayment";
+import paymentIssueModel from "@/src/models/PaymentIssue";
+import type { HydratedDocument, Types } from "mongoose";
+import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import { Resend } from "resend";
 import settingsModel from "@/src/models/Settings";
 import { evaluateCoupon } from "@/src/lib/coupon";
 import { MAIL_FROM, mailTo } from "@/src/services/email";
+import { generatePasswordResetToken } from "@/src/lib/auth";
 import {
   renderOrderEmail,
-  renderWelcomeEmail,
+  renderSetPasswordEmail,
   renderAdminOrderAlert,
   renderOrderStatusEmail,
+  renderPaymentIssueAlert,
 } from "@/src/lib/emailTemplate";
+
+/**
+ * Thrown by finalizePaidOrder for failures that will NEVER succeed on retry
+ * (no matching locked checkout session, amount mismatch). Callers should
+ * record these for admin review rather than asking Paystack to retry.
+ * Any other thrown error is assumed transient (DB hiccup, etc.).
+ */
+export class PermanentFinalizeError extends Error {}
 
 const resend = new Resend(process.env.RESEND_API_KEY);
 
@@ -40,7 +56,7 @@ export type ShippingAddress = {
 
 /** Decrement stock after a confirmed payment (floored at 0 — never reject). */
 export async function reduceStockAfterPayment(
-  items: { product: string; quantity: number; size?: string }[],
+  items: { product: Types.ObjectId | string; quantity: number; size?: string }[],
 ) {
   for (const item of items) {
     const qty = Math.abs(item.quantity);
@@ -83,7 +99,7 @@ export async function recomputeOrderPricing(
     .find({ _id: { $in: ids } })
     .select("name price image")
     .lean();
-  const byId = new Map(products.map((p: any) => [p._id.toString(), p]));
+  const byId = new Map(products.map((p) => [p._id.toString(), p]));
 
   const lines = items.map((i) => {
     const p = byId.get(i.product);
@@ -113,7 +129,7 @@ export async function recomputeOrderPricing(
   }
 
   const methods = await shippingMethodModel.find({ active: true }).select("cost").lean();
-  const allowedCosts = methods.map((m: any) => m.cost);
+  const allowedCosts = methods.map((m) => m.cost);
   let shippingCost: number;
   if (allowedCosts.includes(shippingCostFromClient)) shippingCost = shippingCostFromClient;
   else if (allowedCosts.length > 0) shippingCost = Math.min(...allowedCosts);
@@ -123,9 +139,9 @@ export async function recomputeOrderPricing(
   return { lines, subtotal, discount, couponCode: appliedCode, shippingCost, totalAmount };
 }
 
-export function formatOrder(order: any) {
+export function formatOrder(order: HydratedDocument<IOrder>) {
   return {
-    ...order._doc,
+    ...order.toObject(),
     id: order._id.toString(),
     user: order.user?.toString() ?? null,
     createdAt: order.createdAt?.toISOString?.() ?? null,
@@ -139,22 +155,25 @@ export function formatOrder(order: any) {
 
 // IMPORTANT: emails are AWAITED. On Vercel/serverless, un-awaited promises are
 // dropped once the response is sent, so fire-and-forget sends never deliver.
-async function sendWelcomeEmail(name: string, email: string, password: string) {
+async function sendSetPasswordEmail(name: string, email: string, userId: string) {
   try {
+    const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "";
+    const token = generatePasswordResetToken(userId);
+    const link = `${siteUrl}/reset-password?token=${token}`;
     const r = await resend.emails.send({
       from: MAIL_FROM,
       to: mailTo(email),
-      subject: "Your account details",
-      html: renderWelcomeEmail(name, email, password),
+      subject: "Set a password for your account",
+      html: renderSetPasswordEmail(name, email, link),
     });
-    if (r.error) console.error("Welcome email rejected:", r.error);
-    else console.log("Welcome email sent to", mailTo(email));
+    if (r.error) console.error("Set-password email rejected:", r.error);
+    else console.log("Set-password email sent to", mailTo(email));
   } catch (err) {
-    console.error("Welcome email error:", err);
+    console.error("Set-password email error:", err);
   }
 }
 
-async function sendOrderConfirmation(order: any, email: string) {
+async function sendOrderConfirmation(order: HydratedDocument<IOrder>, email: string) {
   try {
     const r = await resend.emails.send({
       from: MAIL_FROM,
@@ -171,7 +190,7 @@ async function sendOrderConfirmation(order: any, email: string) {
 
 // Email the customer when an admin changes their order's status
 // (Processing → Shipped → Delivered, etc.). Awaited so it sends on serverless.
-export async function sendOrderStatusEmail(order: any, status: string) {
+export async function sendOrderStatusEmail(order: HydratedDocument<IOrder>, status: string) {
   const email = order?.shippingAddress?.email;
   if (!email) return;
   try {
@@ -191,9 +210,9 @@ export async function sendOrderStatusEmail(order: any, status: string) {
 // Notify the store admin of a new order — gated by the "New Order Alerts"
 // setting (on by default). Sends to the store contact email (or EMAIL_OVERRIDE
 // in sandbox).
-async function notifyAdminOfOrder(order: any) {
+async function notifyAdminOfOrder(order: HydratedDocument<IOrder>) {
   try {
-    const settings: any = await settingsModel.findOne();
+    const settings = await settingsModel.findOne();
     if (settings && settings.orderNotifs === false) return; // alerts turned off
     const to = mailTo(settings?.contactEmail || process.env.CONTACT_EMAIL || "");
     if (!to) return;
@@ -220,8 +239,11 @@ async function ensureUser(
 
   let user = await userModel.findOne({ email: shippingAddress.email });
   if (!user) {
-    const randomPassword = Math.random().toString(36).slice(-8);
-    const hashedPassword = await bcrypt.hash(randomPassword, 10);
+    // Nobody is ever told this password — it's just a placeholder for the
+    // required field. The account is only usable once the customer sets
+    // their own password via the emailed link.
+    const unusablePassword = crypto.randomBytes(32).toString("hex");
+    const hashedPassword = await bcrypt.hash(unusablePassword, 10);
     user = await userModel.create({
       name: shippingAddress.name,
       email: shippingAddress.email,
@@ -230,7 +252,7 @@ async function ensureUser(
       password: hashedPassword,
       role: "user",
     });
-    await sendWelcomeEmail(shippingAddress.name, shippingAddress.email, randomPassword);
+    await sendSetPasswordEmail(shippingAddress.name, shippingAddress.email, user._id.toString());
   }
   return user._id.toString();
 }
@@ -250,7 +272,7 @@ async function saveAddressToUser(
 
   const norm = (s?: string) => (s ?? "").trim().toLowerCase();
   const exists = (user.addresses ?? []).some(
-    (a: any) =>
+    (a: IAddress) =>
       norm(a.address) === norm(addr.address) &&
       norm(a.city) === norm(addr.city) &&
       norm(a.state) === norm(addr.state),
@@ -275,64 +297,66 @@ async function saveAddressToUser(
 export type FinalizeInput = {
   reference: string;
   paidAmountKobo: number;
-  shippingAddress: ShippingAddress;
-  items: OrderItemInput[];
-  shippingCost: number;
-  couponCode?: string | null;
   contextUserId?: string | null;
 };
 
 /**
- * Idempotent + race-safe (unique index on paymentReference). Verifies the
- * actually-paid amount against the server-recomputed total, creates the order,
- * decrements stock, and emails a confirmation. Used by BOTH the GraphQL
- * verify mutation and the Paystack webhook.
+ * Idempotent + race-safe (unique index on paymentReference). Looks up the
+ * price/coupon/shipping snapshot locked in at payment-initialization time
+ * (never re-derives pricing from current, possibly-changed DB data), verifies
+ * the actually-paid amount against it, creates the order, decrements stock,
+ * and emails a confirmation. Used by BOTH the GraphQL verify mutation and the
+ * Paystack webhook.
  */
 export async function finalizePaidOrder(
   input: FinalizeInput,
-): Promise<{ order: any; created: boolean }> {
+): Promise<{ order: HydratedDocument<IOrder>; created: boolean }> {
   await connectDB();
 
   const existing = await orderModel.findOne({ paymentReference: input.reference });
   if (existing) return { order: existing, created: false };
 
-  const pricing = await recomputeOrderPricing(
-    input.items,
-    input.shippingCost,
-    input.couponCode,
-  );
-
-  const expectedKobo = Math.round(pricing.totalAmount * 100);
-  if (input.paidAmountKobo !== expectedKobo) {
-    throw new Error(
-      "Paid amount does not match the order total. Please contact support with your reference.",
+  const pending = await pendingPaymentModel.findOne({ reference: input.reference }).lean();
+  if (!pending) {
+    throw new PermanentFinalizeError(
+      "No matching checkout session found for this payment reference.",
     );
   }
 
-  const userId = await ensureUser(input.shippingAddress, input.contextUserId);
+  const expectedKobo = Math.round(pending.totalAmount * 100);
+  if (input.paidAmountKobo !== expectedKobo) {
+    throw new PermanentFinalizeError(
+      "Paid amount does not match the locked order total. Please contact support with your reference.",
+    );
+  }
+
+  const userId = await ensureUser(
+    pending.shippingAddress as ShippingAddress,
+    input.contextUserId ?? pending.contextUserId ?? null,
+  );
 
   let order;
   try {
     order = await orderModel.create({
       user: userId,
-      items: pricing.lines,
-      shippingAddress: input.shippingAddress,
-      subtotal: pricing.subtotal,
-      discount: pricing.discount,
-      couponCode: pricing.couponCode,
-      shippingCost: pricing.shippingCost,
-      totalAmount: pricing.totalAmount,
+      items: pending.items,
+      shippingAddress: pending.shippingAddress,
+      subtotal: pending.subtotal,
+      discount: pending.discount,
+      couponCode: pending.couponCode,
+      shippingCost: pending.shippingCost,
+      totalAmount: pending.totalAmount,
       paymentMethod: "Paystack",
       paymentReference: input.reference,
       isPaid: true,
       paidAt: new Date(),
       status: "Processing",
     });
-  } catch (err: any) {
+  } catch (err) {
     // Race: the webhook and the success page both finalized at once. The
     // unique index on paymentReference rejected the 2nd insert — return the
     // order the other path created, and DON'T decrement stock again.
-    if (err?.code === 11000) {
+    if (err instanceof Error && (err as Error & { code?: number }).code === 11000) {
       const winner = await orderModel.findOne({ paymentReference: input.reference });
       if (winner) return { order: winner, created: false };
     }
@@ -343,17 +367,46 @@ export async function finalizePaidOrder(
   // step is isolated — one failing must never break the others. The email is
   // AWAITED so it actually sends before the serverless function freezes.
   try {
-    await reduceStockAfterPayment(pricing.lines);
+    await reduceStockAfterPayment(pending.items);
   } catch (e) {
     console.error("Stock decrement failed:", e);
   }
   try {
-    await saveAddressToUser(userId, input.shippingAddress);
+    await saveAddressToUser(userId, pending.shippingAddress as ShippingAddress);
   } catch (e) {
     console.error("Address save failed:", e);
   }
-  await sendOrderConfirmation(order, input.shippingAddress.email);
+  await sendOrderConfirmation(order, (pending.shippingAddress as ShippingAddress).email);
   await notifyAdminOfOrder(order);
+  await pendingPaymentModel.deleteOne({ reference: input.reference });
 
   return { order, created: true };
+}
+
+/**
+ * A payment Paystack actually captured but that finalizePaidOrder rejected
+ * for good (PermanentFinalizeError) — saved for admin review instead of
+ * silently dropped, plus a best-effort email alert.
+ */
+export async function recordPaymentIssue(
+  reference: string,
+  reason: string,
+  details?: unknown,
+) {
+  await connectDB();
+  await paymentIssueModel.create({ reference, reason, details });
+  try {
+    const settings = await settingsModel.findOne();
+    const to = mailTo(settings?.contactEmail || process.env.CONTACT_EMAIL || "");
+    if (!to) return;
+    const r = await resend.emails.send({
+      from: MAIL_FROM,
+      to,
+      subject: `Payment needs review — ${reference}`,
+      html: renderPaymentIssueAlert(reference, reason),
+    });
+    if (r.error) console.error("Payment issue alert rejected:", r.error);
+  } catch (err) {
+    console.error("Payment issue alert error:", err);
+  }
 }

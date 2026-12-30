@@ -33,7 +33,7 @@ export async function getAllCategories(): Promise<CategoryCard[]> {
   const categories = await categoryModel.find().sort({ name: 1 }).lean();
 
   return Promise.all(
-    categories.map(async (cat: any) => {
+    categories.map(async (cat) => {
       const id = cat._id.toString();
       const [count, firstProduct] = await Promise.all([
         productModel.countDocuments({ category: cat._id }),
@@ -49,7 +49,7 @@ export async function getAllCategories(): Promise<CategoryCard[]> {
         slug: cat.slug,
         description: cat.description ?? "",
         productCount: count,
-        image: (firstProduct as any)?.image ?? null,
+        image: firstProduct?.image ?? null,
       };
     }),
   );
@@ -61,7 +61,7 @@ export async function getCategoryBySlug(
 ): Promise<CategoryCard | null> {
   await connectDB();
 
-  const cat: any = await categoryModel.findOne({ slug }).lean();
+  const cat = await categoryModel.findOne({ slug }).lean();
   if (!cat) return null;
 
   const count = await productModel.countDocuments({ category: cat._id });
@@ -82,7 +82,7 @@ export async function getProductsByCategorySlug(
 ): Promise<CategoryProduct[]> {
   await connectDB();
 
-  const cat: any = await categoryModel.findOne({ slug }).select("_id").lean();
+  const cat = await categoryModel.findOne({ slug }).select("_id").lean();
   if (!cat) return [];
 
   const products = await productModel
@@ -90,7 +90,7 @@ export async function getProductsByCategorySlug(
     .sort({ _id: -1 })
     .lean();
 
-  return products.map((p: any) => ({
+  return products.map((p) => ({
     id: p._id.toString(),
     slug: p.slug ?? null,
     name: p.name,

@@ -8,7 +8,6 @@ import { useCart } from "@/src/context/CartContext";
 import { useCoupon } from "@/src/context/CouponContext";
 import { authHeaderValue } from "@/src/lib/clientAuth";
 import { trackBeginCheckout } from "@/src/lib/analytics";
-import { siteConfig } from "@/src/config/site";
 import Image from "next/image";
 import Script from "next/script";
 
@@ -20,29 +19,6 @@ const VALIDATE_COUPON = `
       ok
       discount
       code
-    }
-  }
-`;
-
-const VERIFY_AND_CREATE_ORDER = `
-  mutation VerifyPaymentAndCreateOrder(
-    $reference: String!
-    $items: [OrderItemInput!]!
-    $shippingAddress: ShippingAddressInput!
-    $subtotal: Float!
-    $shippingCost: Float!
-    $totalAmount: Float!
-  ) {
-    verifyPaymentAndCreateOrder(
-      reference: $reference
-      items: $items
-      shippingAddress: $shippingAddress
-      subtotal: $subtotal
-      shippingCost: $shippingCost
-      totalAmount: $totalAmount
-    ) {
-      id
-      status
     }
   }
 `;
@@ -256,7 +232,6 @@ const handlePaystack = async () => {
   }
 
   const finalTotal = Math.max(0, subtotal - appliedDiscount) + shippingCost;
-  const ref = `${siteConfig.paymentRefPrefix}-${Date.now()}`;
 
   // Analytics: customer is committing to pay (stock + coupon validated).
   trackBeginCheckout({
@@ -264,70 +239,43 @@ const handlePaystack = async () => {
     items: items.reduce((n, i) => n + i.quantity, 0),
   });
 
-  // 2) Initialize transaction via your backend, then redirect
-fetch("/api/paystack/initialize", {
-  method: "POST",
-  headers: {
-    "Content-Type": "application/json",
-  },
+  // 2) Initialize transaction via your backend, then redirect. The server
+  //    computes the amount, locks in prices/coupon/shipping against a
+  //    reference it generates, and forwards only allowed fields to Paystack —
+  //    the client never tells it how much to charge.
+  fetch("/api/paystack/initialize", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       email: form.email,
-      amount: Math.round(finalTotal * 100),
-      currency: "NGN",
-      reference: ref,
-      callback_url: `${window.location.origin}/order-success?ref=${ref}`,
-      metadata: {
-        name: form.name,
-        phone: form.phone,
-        address: form.address,
-        city: form.city,
-        state: form.state,
-        // Needed by the webhook to finalize server-side if the tab closes.
-        shippingCost,
-        couponCode: appliedCode,
-        cart_items: JSON.stringify(items.map((i) => ({
-          product: i.id,
-          name: i.name,
-          price: i.price,
-          quantity: i.quantity,
-          size: i.size,
-          color: i.color ?? "",
-        }))),
-      },
+      name: form.name,
+      phone: form.phone,
+      address: form.address,
+      city: form.city,
+      state: form.state,
+      shippingCost,
+      couponCode: appliedCode,
+      items: items.map((i) => ({
+        product: i.id,
+        quantity: i.quantity,
+        size: i.size,
+        color: i.color ?? "",
+      })),
     }),
   })
     .then((res) => res.json())
     .then((data) => {
-      if (data.status && data.data?.authorization_url) {
-        // Save pending order info to localStorage so order-success page can finalize it
+      if (data.status && data.data?.authorization_url && data.data?.reference) {
+        // Save minimal info for the order-success page's analytics event.
         localStorage.setItem("pending_order", JSON.stringify({
-          ref,
-          items: items.map((i) => ({
-            product: i.id,
-            name: i.name,
-            image: i.image || null,
-            price: i.price,
-            quantity: i.quantity,
-            size: i.size,
-            color: i.color ?? "",
-          })),
-          shippingAddress: {
-            name: form.name,
-            address: form.address,
-            city: form.city,
-            state: form.state,
-            phone: form.phone,
-            email: form.email,
-          },
-          subtotal,
-          shippingCost,
+          ref: data.data.reference,
+          items: items.map((i) => ({ quantity: i.quantity })),
           totalAmount: finalTotal,
-          couponCode: appliedCode,
         }));
 
         window.location.href = data.data.authorization_url;
       } else {
-        throw new Error("Failed to initialize payment");
+        throw new Error(data.message || "Failed to initialize payment");
       }
     })
     .catch((err) => {

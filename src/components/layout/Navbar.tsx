@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { ShoppingBag, Menu, X, Search } from "lucide-react";
 import ThemeToggle from "../ui/ThemeToggle";
@@ -8,25 +8,28 @@ import { useRouter } from "next/navigation";
 import { useCart } from "@/src/context/CartContext";
 import { siteConfig } from "@/src/config/site";
 
+const subscribeToToken = () => () => {};
+const getTokenSnapshot = () =>
+  document.cookie
+    .split("; ")
+    .some((row) => row.startsWith("user_token="));
+const getTokenServerSnapshot = () => false;
+
 export default function Navbar() {
   const router = useRouter();
   const [scrolled, setScrolled] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const isLoggedIn = useSyncExternalStore(
+    subscribeToToken,
+    getTokenSnapshot,
+    getTokenServerSnapshot,
+  );
   const { totalItems } = useCart();
 
   useEffect(() => {
     const handleScroll = () => setScrolled(window.scrollY > 20);
     window.addEventListener("scroll", handleScroll);
     return () => window.removeEventListener("scroll", handleScroll);
-  }, []);
-
-  useEffect(() => {
-    const token = document.cookie
-      .split("; ")
-      .find((row) => row.startsWith("user_token="))
-      ?.split("=")[1];
-    setIsLoggedIn(!!token);
   }, []);
 
   const accountHref = isLoggedIn ? "/dashboard" : "/login";

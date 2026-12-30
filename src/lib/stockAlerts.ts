@@ -54,7 +54,7 @@ export async function fulfillStockAlerts(
   const alerts = await stockAlertModel.find({ product: productId, $or: or }).lean();
   if (alerts.length === 0) return;
 
-  const product: any = await productModel
+  const product = await productModel
     .findById(productId)
     .select("name slug image")
     .lean();
@@ -62,7 +62,7 @@ export async function fulfillStockAlerts(
 
   const url = SITE ? `${SITE}/product/${product.slug ?? productId}` : "";
 
-  for (const alert of alerts as any[]) {
+  for (const alert of alerts) {
     try {
       await resend.emails.send({
         from: MAIL_FROM,
@@ -82,6 +82,6 @@ export async function fulfillStockAlerts(
   }
 
   // Clear the alerts we just (attempted to) notify, so re-subscribing works.
-  const ids = (alerts as any[]).map((a) => a._id);
+  const ids = alerts.map((a) => a._id);
   await stockAlertModel.deleteMany({ _id: { $in: ids } });
 }

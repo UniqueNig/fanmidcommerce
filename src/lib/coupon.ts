@@ -33,7 +33,7 @@ export async function evaluateCoupon(
 
   await connectDB();
   const code = rawCode.trim().toUpperCase();
-  const coupon: any = await couponModel.findOne({ code });
+  const coupon = await couponModel.findOne({ code });
 
   if (!coupon) return fail("Invalid coupon code.");
   if (!coupon.active) return fail("This coupon is no longer active.");

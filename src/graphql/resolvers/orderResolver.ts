@@ -1,42 +1,16 @@
 import { connectDB } from "@/src/lib/db";
-import orderModel from "@/src/models/Order";
+import orderModel, { OrderStatus } from "@/src/models/Order";
 import productModel from "@/src/models/Product";
 import {
-  recomputeOrderPricing,
   finalizePaidOrder,
   formatOrder,
   sendOrderStatusEmail,
 } from "@/src/lib/orders";
-
-type StockLine = { product: string; name?: string; quantity: number };
-
-/**
- * Strict stock reservation for the UNPAID "place order" flow. Decrements each
- * product atomically only if enough is in stock; rolls back + throws on
- * shortage so we never oversell.
- */
-async function reserveStockStrict(items: StockLine[]) {
-  const reserved: StockLine[] = [];
-  for (const item of items) {
-    const updated = await productModel.findOneAndUpdate(
-      { _id: item.product, stock: { $gte: item.quantity } },
-      { $inc: { stock: -item.quantity } },
-    );
-    if (!updated) {
-      for (const r of reserved) {
-        await productModel.updateOne({ _id: r.product }, { $inc: { stock: r.quantity } });
-      }
-      throw new Error(
-        `Not enough stock for "${item.name ?? "an item"}". Please reduce the quantity or try again later.`,
-      );
-    }
-    reserved.push(item);
-  }
-}
+import type { GraphqlContext } from "@/src/graphql/context";
 
 export const orderResolvers = {
   Query: {
-    orders: async (_: unknown, __: unknown, context: any) => {
+    orders: async (_: unknown, __: unknown, context: GraphqlContext) => {
       await connectDB();
       if (!context.user || !["admin", "superadmin"].includes(context.user.role))
         throw new Error("Unauthorized");
@@ -44,7 +18,7 @@ export const orderResolvers = {
       return orders.map(formatOrder);
     },
 
-    order: async (_: unknown, { id }: { id: string }, context: any) => {
+    order: async (_: unknown, { id }: { id: string }, context: GraphqlContext) => {
       await connectDB();
       if (!context.user || !["admin", "superadmin"].includes(context.user.role))
         throw new Error("Unauthorized");
@@ -53,7 +27,7 @@ export const orderResolvers = {
       return formatOrder(order);
     },
 
-    myOrders: async (_: unknown, __: unknown, context: any) => {
+    myOrders: async (_: unknown, __: unknown, context: GraphqlContext) => {
       await connectDB();
       if (!context.user) throw new Error("Not authenticated");
       const orders = await orderModel
@@ -63,7 +37,7 @@ export const orderResolvers = {
     },
 
     // A single order belonging to the logged-in user (for the order detail page).
-    myOrder: async (_: unknown, { id }: { id: string }, context: any) => {
+    myOrder: async (_: unknown, { id }: { id: string }, context: GraphqlContext) => {
       await connectDB();
       if (!context.user) throw new Error("Not authenticated");
       const order = await orderModel.findById(id);
@@ -76,45 +50,13 @@ export const orderResolvers = {
   },
 
   Mutation: {
-    createOrder: async (
-      _: unknown,
-      { items, shippingAddress, shippingCost, paymentReference, couponCode }: any,
-      context: any,
-    ) => {
-      await connectDB();
-
-      // SECURITY: rebuild prices/totals from the DB — ignore client values.
-      const pricing = await recomputeOrderPricing(items, shippingCost, couponCode);
-
-      // Reserve stock up front (unpaid flow).
-      await reserveStockStrict(pricing.lines);
-
-      const order = await orderModel.create({
-        user: context.user?.id ?? null,
-        items: pricing.lines,
-        shippingAddress,
-        subtotal: pricing.subtotal,
-        discount: pricing.discount,
-        couponCode: pricing.couponCode,
-        shippingCost: pricing.shippingCost,
-        totalAmount: pricing.totalAmount,
-        paymentMethod: "Paystack",
-        paymentReference: paymentReference ?? null,
-        isPaid: false,
-        paidAt: null,
-        status: "Pending",
-      });
-
-      return formatOrder(order);
-    },
-
     // Called by the order-success page after Paystack redirect. Verifies the
     // transaction with Paystack, then finalizes via the shared (idempotent,
     // race-safe) finalizePaidOrder — the same path the webhook uses.
     verifyPaymentAndCreateOrder: async (
       _: unknown,
-      { reference, items, shippingAddress, shippingCost, couponCode }: any,
-      context: any,
+      { reference }: { reference: string },
+      context: GraphqlContext,
     ) => {
       await connectDB();
 
@@ -122,7 +64,7 @@ export const orderResolvers = {
       if (!secret) throw new Error("Paystack secret not configured");
 
       const verifyRes = await fetch(
-        `https://api.paystack.co/transaction/verify/${reference}`,
+        `https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`,
         { headers: { Authorization: `Bearer ${secret}` } },
       );
       const verifyData = await verifyRes.json();
@@ -133,10 +75,6 @@ export const orderResolvers = {
       const { order } = await finalizePaidOrder({
         reference,
         paidAmountKobo: verifyData.data.amount,
-        shippingAddress,
-        items,
-        shippingCost,
-        couponCode,
         contextUserId: context.user?.id ?? null,
       });
 
@@ -145,8 +83,8 @@ export const orderResolvers = {
 
     updateOrderStatus: async (
       _: unknown,
-      { id, status }: { id: string; status: string },
-      context: any,
+      { id, status }: { id: string; status: OrderStatus },
+      context: GraphqlContext,
     ) => {
       await connectDB();
       if (!context.user || !["admin", "superadmin"].includes(context.user.role))

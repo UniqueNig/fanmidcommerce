@@ -10,8 +10,25 @@ import {
 import { Resend } from "resend";
 import { MAIL_FROM, mailTo } from "@/src/services/email";
 import { renderResetEmail } from "@/src/lib/emailTemplate";
+import { rateLimitAsync } from "@/src/lib/rateLimit";
+import type { GraphqlContext } from "@/src/graphql/context";
+import type { IUser, IAddress } from "@/src/models/User";
+import type { IOrder } from "@/src/models/Order";
+import type { HydratedDocument } from "mongoose";
 
 const resend = new Resend(process.env.RESEND_API_KEY);
+
+type UserDoc = HydratedDocument<IUser>;
+type OrderDoc = HydratedDocument<IOrder>;
+type AddressSubdoc = IAddress;
+type AddressInput = {
+  label?: string;
+  name: string;
+  phone?: string;
+  address: string;
+  city?: string;
+  state?: string;
+};
 
 // Awaited (see orders.ts note) so the email actually sends on serverless.
 async function sendPasswordResetEmail(name: string, email: string, token: string) {
@@ -37,7 +54,7 @@ async function getUserStats(userId: string) {
     const userOrders = await orderModel.find({ user: userId });
     const orders = userOrders.length;
     const spent = userOrders.reduce(
-      (sum: number, o: any) => sum + (o.totalAmount ?? 0),
+      (sum: number, o: OrderDoc) => sum + (o.totalAmount ?? 0),
       0,
     );
     return { orders, spent };
@@ -48,7 +65,7 @@ async function getUserStats(userId: string) {
 }
 
 // ── Helper: format a Mongoose user doc into GraphQL shape ─────────────────
-function formatUser(user: any) {
+function formatUser(user: UserDoc) {
   // GraphQL User.createdAt is non-nullable. Users created outside the app
   // (e.g. the create-admin script, or legacy docs) may lack a createdAt → that
   // would crash the Customers list and the `me` query. Fall back to the
@@ -58,14 +75,27 @@ function formatUser(user: any) {
     user._id?.getTimestamp?.() ??
     new Date();
   return {
-    ...user._doc,
+    ...user.toObject(),
     id: user._id.toString(),
     createdAt: new Date(created).toISOString(),
     status: user.status ?? "Active",
   };
 }
 
-function formatAddress(a: any) {
+const isAdminRole = (role?: string) => role === "admin" || role === "superadmin";
+
+// Blocks any action that would leave zero superadmin accounts behind.
+async function assertNotLastSuperadmin(targetId: string, action: string) {
+  const remaining = await userModel.countDocuments({
+    role: "superadmin",
+    _id: { $ne: targetId },
+  });
+  if (remaining === 0) {
+    throw new Error(`Cannot ${action} the last remaining superadmin.`);
+  }
+}
+
+function formatAddress(a: AddressSubdoc) {
   return {
     id: a._id.toString(),
     label: a.label ?? "",
@@ -81,18 +111,18 @@ function formatAddress(a: any) {
 export const userResolvers = {
   // ── Field resolvers: orders + spent are computed per user ───────────────
   User: {
-    orders: async (parent: any) => {
+    orders: async (parent: ReturnType<typeof formatUser>) => {
       const { orders } = await getUserStats(parent.id);
       return orders;
     },
-    spent: async (parent: any) => {
+    spent: async (parent: ReturnType<typeof formatUser>) => {
       const { spent } = await getUserStats(parent.id);
       return spent;
     },
   },
 
   Query: {
-    users: async (_: unknown, __: unknown, context: any) => {
+    users: async (_: unknown, __: unknown, context: GraphqlContext) => {
       await connectDB();
       // 🔒 Admins only — this exposes every customer's personal data.
       if (!context.user || !["admin", "superadmin"].includes(context.user.role))
@@ -105,7 +135,7 @@ export const userResolvers = {
       }
     },
 
-    user: async (_: unknown, { id }: { id: string }, context: any) => {
+    user: async (_: unknown, { id }: { id: string }, context: GraphqlContext) => {
       await connectDB();
       // 🔒 Admins can read anyone; a normal user may only read themselves.
       if (!context.user) throw new Error("Not authenticated");
@@ -120,7 +150,7 @@ export const userResolvers = {
       }
     },
 
-    me: async (_: unknown, __: unknown, context: any) => {
+    me: async (_: unknown, __: unknown, context: GraphqlContext) => {
       await connectDB();
       if (!context.user) throw new Error("Not authenticated");
       const user = await userModel
@@ -130,7 +160,7 @@ export const userResolvers = {
       return formatUser(user);
     },
 
-    admins: async (_: unknown, __: unknown, context: any) => {
+    admins: async (_: unknown, __: unknown, context: GraphqlContext) => {
       await connectDB();
       if (!context.user || !["admin", "superadmin"].includes(context.user.role))
         throw new Error("Unauthorized");
@@ -140,7 +170,7 @@ export const userResolvers = {
       return adminUsers.map(formatUser);
     },
 
-    myAddresses: async (_: unknown, __: unknown, context: any) => {
+    myAddresses: async (_: unknown, __: unknown, context: GraphqlContext) => {
       await connectDB();
       if (!context.user) throw new Error("Not authenticated");
       const user = await userModel
@@ -212,15 +242,23 @@ export const userResolvers = {
     login: async (
       _: unknown,
       { email, password }: { email: string; password: string },
+      context: GraphqlContext,
     ) => {
       await connectDB();
+
+      if (!(await rateLimitAsync(`login:${context?.ip ?? "unknown"}`, 5, 60_000))) {
+        throw new Error("Too many login attempts. Please wait a minute and try again.");
+      }
+
       const user = await userModel.findOne({ email });
       if (!user) throw new Error("Invalid credentials");
 
       const isMatch = await bcrypt.compare(password, user.password);
       if (!isMatch) throw new Error("Invalid credentials");
 
-     const token = generateToken({ _id: user._id.toString(), role: user.role });
+      if (user.status === "Inactive") throw new Error("This account has been deactivated.");
+
+      const token = generateToken({ _id: user._id.toString(), role: user.role });
       return { token, user: formatUser(user) };
     },
 
@@ -239,7 +277,7 @@ export const userResolvers = {
         phone?: string;
         address?: string;
       },
-      context: any,
+      context: GraphqlContext,
     ) => {
       await connectDB();
       // 🔒 Admin-only. Users update themselves via updateProfile.
@@ -247,6 +285,10 @@ export const userResolvers = {
         throw new Error("Unauthorized");
       const user = await userModel.findById(id);
       if (!user) throw new Error("User not found");
+
+      // 🔒 Editing another admin/superadmin account is superadmin-only.
+      if (isAdminRole(user.role) && context.user.role !== "superadmin")
+        throw new Error("Only a superadmin can edit an admin account.");
 
       if (name !== undefined) user.name = name;
       if (email !== undefined) user.email = email;
@@ -270,7 +312,7 @@ export const userResolvers = {
         phone?: string;
         address?: string;
       },
-      context: any,
+      context: GraphqlContext,
     ) => {
       await connectDB();
       if (!context.user) throw new Error("Not authenticated");
@@ -290,8 +332,8 @@ export const userResolvers = {
     // ✅ Admin can toggle a user Active/Inactive
     updateUserStatus: async (
       _: unknown,
-      { id, status }: { id: string; status: string },
-      context: any,
+      { id, status }: { id: string; status: "Active" | "Inactive" },
+      context: GraphqlContext,
     ) => {
       await connectDB();
       if (!context.user || !["admin", "superadmin"].includes(context.user.role)) {
@@ -301,15 +343,27 @@ export const userResolvers = {
       const user = await userModel.findById(id);
       if (!user) throw new Error("User not found");
 
-(user as any).status = status;
+      // 🔒 Deactivating another admin/superadmin is superadmin-only, and a
+      // superadmin can never be left with zero remaining accounts.
+      if (isAdminRole(user.role) && context.user.role !== "superadmin")
+        throw new Error("Only a superadmin can change an admin's status.");
+      if (user.role === "superadmin" && status === "Inactive")
+        await assertNotLastSuperadmin(user._id.toString(), "deactivate");
+
+      user.status = status;
       await user.save();
       return formatUser(user);
     },
 
     // Always returns true (don't reveal whether an email exists). Sends a
     // reset link only if the account is found.
-    requestPasswordReset: async (_: unknown, { email }: { email: string }) => {
+    requestPasswordReset: async (_: unknown, { email }: { email: string }, context: GraphqlContext) => {
       await connectDB();
+
+      if (!(await rateLimitAsync(`reset:${context?.ip ?? "unknown"}`, 5, 60_000))) {
+        throw new Error("Too many requests. Please wait a minute and try again.");
+      }
+
       const user = await userModel.findOne({ email });
       if (user) {
         const token = generatePasswordResetToken(user._id.toString());
@@ -337,7 +391,7 @@ export const userResolvers = {
     },
 
     // ── Saved addresses (all operate on the logged-in user) ──────────────
-    addAddress: async (_: unknown, { input }: any, context: any) => {
+    addAddress: async (_: unknown, { input }: { input: AddressInput }, context: GraphqlContext) => {
       await connectDB();
       if (!context.user) throw new Error("Not authenticated");
       const user = await userModel.findById(context.user.id);
@@ -348,7 +402,11 @@ export const userResolvers = {
       return user.addresses.map(formatAddress);
     },
 
-    updateAddress: async (_: unknown, { id, input }: any, context: any) => {
+    updateAddress: async (
+      _: unknown,
+      { id, input }: { id: string; input: AddressInput },
+      context: GraphqlContext,
+    ) => {
       await connectDB();
       if (!context.user) throw new Error("Not authenticated");
       const user = await userModel.findById(context.user.id);
@@ -360,7 +418,7 @@ export const userResolvers = {
       return user.addresses.map(formatAddress);
     },
 
-    deleteAddress: async (_: unknown, { id }: any, context: any) => {
+    deleteAddress: async (_: unknown, { id }: { id: string }, context: GraphqlContext) => {
       await connectDB();
       if (!context.user) throw new Error("Not authenticated");
       const user = await userModel.findById(context.user.id);
@@ -375,12 +433,12 @@ export const userResolvers = {
       return user.addresses.map(formatAddress);
     },
 
-    setDefaultAddress: async (_: unknown, { id }: any, context: any) => {
+    setDefaultAddress: async (_: unknown, { id }: { id: string }, context: GraphqlContext) => {
       await connectDB();
       if (!context.user) throw new Error("Not authenticated");
       const user = await userModel.findById(context.user.id);
       if (!user) throw new Error("User not found");
-      user.addresses.forEach((a: any) => {
+      user.addresses.forEach((a: AddressSubdoc) => {
         a.isDefault = a._id.toString() === id;
       });
       await user.save();
@@ -393,7 +451,7 @@ export const userResolvers = {
         currentPassword,
         newPassword,
       }: { currentPassword: string; newPassword: string },
-      context: any,
+      context: GraphqlContext,
     ) => {
       await connectDB();
       if (!context.user) throw new Error("Not authenticated");
@@ -412,17 +470,28 @@ export const userResolvers = {
       return true;
     },
 
-    deleteUser: async (_: unknown, { id }: { id: string }, context: any) => {
+    deleteUser: async (_: unknown, { id }: { id: string }, context: GraphqlContext) => {
       await connectDB();
       // 🔒 Admin-only. Users delete their own account via deleteAccount.
       if (!context.user || !["admin", "superadmin"].includes(context.user.role))
         throw new Error("Unauthorized");
+
+      const target = await userModel.findById(id);
+      if (!target) throw new Error("User not found");
+
+      // 🔒 Deleting another admin/superadmin is superadmin-only, and a
+      // superadmin can never be left with zero remaining accounts.
+      if (isAdminRole(target.role) && context.user.role !== "superadmin")
+        throw new Error("Only a superadmin can delete an admin account.");
+      if (target.role === "superadmin")
+        await assertNotLastSuperadmin(target._id.toString(), "delete");
+
       const deletedUser = await userModel.findByIdAndDelete(id);
       if (!deletedUser) throw new Error("User not found");
       return formatUser(deletedUser);
     },
 
-    deleteAccount: async (_: unknown, __: unknown, context: any) => {
+    deleteAccount: async (_: unknown, __: unknown, context: GraphqlContext) => {
       await connectDB();
       if (!context.user) throw new Error("Not authenticated");
       const deletedUser = await userModel.findByIdAndDelete(context.user.id);
@@ -438,11 +507,13 @@ export const userResolvers = {
         password,
         role,
       }: { name: string; email: string; password: string; role?: string },
-      context: any,
+      context: GraphqlContext,
     ) => {
       await connectDB();
-if (!context.user || !["admin", "superadmin"].includes(context.user.role))
-  throw new Error("Unauthorized");
+      // 🔒 Superadmin-only — an admin must never be able to mint another
+      // admin or superadmin account.
+      if (!context.user || context.user.role !== "superadmin")
+        throw new Error("Only a superadmin can create admin accounts.");
 
       const existing = await userModel.findOne({ email });
       if (existing) throw new Error("User with this email already exists");

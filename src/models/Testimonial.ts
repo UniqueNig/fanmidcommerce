@@ -1,6 +1,17 @@
-import mongoose from "mongoose";
+import mongoose, { Document } from "mongoose";
 
-const testimonialSchema = new mongoose.Schema(
+export interface ITestimonial extends Document {
+  name: string;
+  location: string;
+  text: string;
+  rating: number;
+  active: boolean;
+  sortOrder: number;
+  createdAt?: Date;
+  updatedAt?: Date;
+}
+
+const testimonialSchema = new mongoose.Schema<ITestimonial>(
   {
     name: { type: String, required: true },
     location: { type: String, default: "" },
@@ -12,8 +23,8 @@ const testimonialSchema = new mongoose.Schema(
   { timestamps: true },
 );
 
-const testimonialModel =
-  mongoose.models["fanmidcommerce-testimonials"] ||
-  mongoose.model("fanmidcommerce-testimonials", testimonialSchema);
+const testimonialModel: mongoose.Model<ITestimonial> =
+  (mongoose.models["fanmidcommerce-testimonials"] as mongoose.Model<ITestimonial>) ||
+  mongoose.model<ITestimonial>("fanmidcommerce-testimonials", testimonialSchema);
 
 export default testimonialModel;

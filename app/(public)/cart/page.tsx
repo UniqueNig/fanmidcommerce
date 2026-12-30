@@ -57,7 +57,7 @@ export default function CartPage() {
             className="text-sm font-['DM_Sans']"
             style={{ color: "var(--text-muted)" }}
           >
-            Looks like you haven't added anything yet.
+            Looks like you haven&apos;t added anything yet.
           </p>
           <Link
             href="/shop"

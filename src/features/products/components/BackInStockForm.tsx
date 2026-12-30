@@ -42,8 +42,8 @@ export default function BackInStockForm({ productId, size, color }: Props) {
       if (!res.ok) throw new Error(data?.error || "Something went wrong.");
       setDone(true);
       toast("We'll email you when it's back in stock", "success");
-    } catch (err: any) {
-      toast(err.message || "Could not save your request.", "error");
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Could not save your request.", "error");
     } finally {
       setSubmitting(false);
     }
@@ -57,7 +57,7 @@ export default function BackInStockForm({ productId, size, color }: Props) {
       >
         <Check size={15} style={{ color: "#22c55e" }} />
         <span className="text-sm font-['DM_Sans']">
-          You're on the list — we'll email you when it's back.
+          You&apos;re on the list — we&apos;ll email you when it&apos;s back.
         </span>
       </div>
     );

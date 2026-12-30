@@ -82,6 +82,9 @@ const labelClass =
   "text-[10px] tracking-widest uppercase font-bold block mb-1 font-['DM_Sans']";
 
 export default function AdminCouponsPage() {
+  // Captured once on mount rather than called inline during render, which
+  // would make the render non-deterministic (react-hooks/purity).
+  const [now] = useState(() => Date.now());
   const [adding, setAdding] = useState(false);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [form, setForm] = useState({
@@ -263,7 +266,7 @@ export default function AdminCouponsPage() {
           </div>
         ) : (
           coupons.map((c) => {
-            const expired = c.expiresAt && new Date(c.expiresAt).getTime() < Date.now();
+            const expired = c.expiresAt && new Date(c.expiresAt).getTime() < now;
             return (
               <div key={c.id} className="px-6 py-4 flex items-center justify-between">
                 <div>

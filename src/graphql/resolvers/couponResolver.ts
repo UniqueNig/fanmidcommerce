@@ -1,16 +1,18 @@
+import type { HydratedDocument } from "mongoose";
+import type { GraphqlContext } from "@/src/graphql/context";
 import { connectDB } from "@/src/lib/db";
-import couponModel from "@/src/models/Coupon";
+import couponModel, { type ICoupon } from "@/src/models/Coupon";
 import { evaluateCoupon } from "@/src/lib/coupon";
 
-function requireAdmin(context: any) {
+function requireAdmin(context: GraphqlContext) {
   if (!context?.user || !["admin", "superadmin"].includes(context.user.role)) {
     throw new Error("Unauthorized");
   }
 }
 
-function formatCoupon(c: any) {
+function formatCoupon(c: HydratedDocument<ICoupon>) {
   return {
-    id: c._id?.toString() ?? c.id,
+    id: c._id?.toString(),
     code: c.code,
     type: c.type,
     value: c.value,
@@ -21,10 +23,19 @@ function formatCoupon(c: any) {
   };
 }
 
+type CouponInput = {
+  code: string;
+  type: "percent" | "fixed";
+  value: number;
+  minSubtotal?: number;
+  active?: boolean;
+  expiresAt?: string | null;
+};
+
 export const couponResolvers = {
   Query: {
     // 🔒 Admin: list all coupons
-    coupons: async (_: unknown, __: unknown, context: any) => {
+    coupons: async (_: unknown, __: unknown, context: GraphqlContext) => {
       await connectDB();
       requireAdmin(context);
       const coupons = await couponModel.find().sort({ createdAt: -1 });
@@ -41,7 +52,7 @@ export const couponResolvers = {
   },
 
   Mutation: {
-    createCoupon: async (_: unknown, args: any, context: any) => {
+    createCoupon: async (_: unknown, args: CouponInput, context: GraphqlContext) => {
       await connectDB();
       requireAdmin(context);
 
@@ -63,7 +74,11 @@ export const couponResolvers = {
       return formatCoupon(coupon);
     },
 
-    updateCoupon: async (_: unknown, { id, ...rest }: any, context: any) => {
+    updateCoupon: async (
+      _: unknown,
+      { id, ...rest }: Partial<CouponInput> & { id: string },
+      context: GraphqlContext,
+    ) => {
       await connectDB();
       requireAdmin(context);
 
@@ -92,7 +107,7 @@ export const couponResolvers = {
     deleteCoupon: async (
       _: unknown,
       { id }: { id: string },
-      context: any,
+      context: GraphqlContext,
     ) => {
       await connectDB();
       requireAdmin(context);
