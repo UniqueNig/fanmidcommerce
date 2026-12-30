@@ -161,8 +161,7 @@ describe("finalizePaidOrder — idempotency / duplicate reference", () => {
     // First lookup finds nothing (both callers passed the early check)...
     mocks.orderFindOne.mockResolvedValueOnce(null);
     // ...but create() hits the unique index because the other caller won the race.
-    const dupError: any = new Error("E11000 duplicate key");
-    dupError.code = 11000;
+    const dupError = Object.assign(new Error("E11000 duplicate key"), { code: 11000 });
     mocks.orderCreate.mockRejectedValueOnce(dupError);
     // The second findOne (inside the catch block) finds the winner's order.
     const winner = { _id: "o-winner", paymentReference: "ref-race" };

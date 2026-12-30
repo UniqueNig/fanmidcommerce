@@ -27,7 +27,7 @@ vi.mock("@/src/models/Order", () => ({
 vi.mock("@/src/lib/orders", () => ({
   recomputeOrderPricing: mocks.recomputeOrderPricing,
   finalizePaidOrder: vi.fn(),
-  formatOrder: (o: any) => o,
+  formatOrder: (o: unknown) => o,
   sendOrderStatusEmail: vi.fn(),
 }));
 
