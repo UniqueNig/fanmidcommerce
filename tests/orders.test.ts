@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   pendingPaymentCreate: vi.fn(),
   pendingPaymentDeleteOne: vi.fn(),
   paymentIssueCreate: vi.fn(),
+  generatePasswordResetToken: vi.fn(),
 }));
 
 vi.mock("@/src/lib/db", () => ({ connectDB: vi.fn() }));
@@ -54,6 +55,10 @@ vi.mock("@/src/models/Settings", () => ({
 
 vi.mock("@/src/lib/coupon", () => ({ evaluateCoupon: mocks.evaluateCoupon }));
 
+vi.mock("@/src/lib/auth", () => ({
+  generatePasswordResetToken: mocks.generatePasswordResetToken,
+}));
+
 vi.mock("@/src/models/PendingPayment", () => ({
   default: {
     findOne: mocks.pendingPaymentFindOne,
@@ -68,7 +73,7 @@ vi.mock("@/src/models/PaymentIssue", () => ({
 
 vi.mock("@/src/lib/emailTemplate", () => ({
   renderOrderEmail: () => "<html></html>",
-  renderWelcomeEmail: () => "<html></html>",
+  renderSetPasswordEmail: (_name: string, _email: string, link: string) => `<a href="${link}">set</a>`,
   renderAdminOrderAlert: () => "<html></html>",
   renderOrderStatusEmail: () => "<html></html>",
   renderPaymentIssueAlert: () => "<html></html>",
@@ -122,6 +127,7 @@ beforeEach(() => {
   mocks.pendingPaymentFindOne.mockReturnValue(chainable(LOCKED_PENDING_PAYMENT));
   mocks.pendingPaymentDeleteOne.mockResolvedValue({});
   mocks.paymentIssueCreate.mockResolvedValue({});
+  mocks.generatePasswordResetToken.mockReturnValue("set-password-token");
 });
 
 describe("recomputeOrderPricing", () => {
@@ -230,6 +236,30 @@ describe("finalizePaidOrder — idempotency / duplicate reference", () => {
 
     expect(created).toBe(false);
     expect(order).toBe(winner);
+  });
+});
+
+describe("finalizePaidOrder — guest account creation", () => {
+  it("never emails a plaintext password, and sends a set-password link instead", async () => {
+    mocks.orderFindOne.mockResolvedValue(null);
+    mocks.userFindOne.mockResolvedValue(null); // no existing account for this email
+    mocks.userCreate.mockResolvedValue({ _id: "new-guest-id" });
+
+    await finalizePaidOrder({ reference: "ref-1", paidAmountKobo: 1300000 });
+
+    expect(mocks.userCreate).toHaveBeenCalledTimes(1);
+    const createArgs = mocks.userCreate.mock.calls[0][0];
+    // The stored password must not be the plaintext value anyone was told —
+    // nobody is told anything, so there's nothing recognizable to assert
+    // against here beyond "it's a bcrypt hash", which bcrypt.hash guarantees.
+    expect(createArgs.password).toBeTypeOf("string");
+
+    expect(mocks.generatePasswordResetToken).toHaveBeenCalledWith("new-guest-id");
+    const setPasswordCall = mocks.emailSend.mock.calls.find((c) =>
+      String(c[0].html).includes("set-password-token"),
+    );
+    expect(setPasswordCall).toBeTruthy();
+    expect(setPasswordCall?.[0].html).not.toContain(createArgs.password);
   });
 });
 

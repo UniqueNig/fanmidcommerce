@@ -172,20 +172,19 @@ export function renderOrderStatusEmail(order: any, status: string): string {
 
 // ── Welcome (auto-created account) ───────────────────────────────────────────
 
-export function renderWelcomeEmail(name: string, email: string, password: string): string {
+export function renderSetPasswordEmail(name: string, email: string, link: string): string {
   const inner = `
     ${h2(`Welcome, ${name}`)}
     ${p("An account was created for you when you placed your order, so you can track orders and check out faster next time.")}
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:8px 0 4px;background:#0d0d0d;border:1px solid rgba(255,255,255,0.08);border-radius:6px;">
       <tr><td style="padding:16px 18px;color:#cccccc;font-size:13px;line-height:1.8;">
-        <strong style="color:#ffffff;">Email:</strong> ${email}<br/>
-        <strong style="color:#ffffff;">Temporary password:</strong> <span style="color:${ACCENT};font-family:monospace;">${password}</span>
+        <strong style="color:#ffffff;">Email:</strong> ${email}
       </td></tr>
     </table>
-    ${p("Please sign in and change your password after your first login.")}
-    ${button("Log In", SITE ? `${SITE}/login` : "")}
+    ${p("Set a password to sign in. This link expires in 1 hour.")}
+    ${button("Set Your Password", link)}
   `;
-  return shell(inner, `Your ${BRAND} account details`);
+  return shell(inner, `Set a password for your ${BRAND} account`);
 }
 
 // ── Admin: new-order alert ───────────────────────────────────────────────────

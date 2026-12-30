@@ -5,14 +5,16 @@ import productModel from "@/src/models/Product";
 import shippingMethodModel from "@/src/models/ShippingMethod";
 import pendingPaymentModel from "@/src/models/PendingPayment";
 import paymentIssueModel from "@/src/models/PaymentIssue";
+import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import { Resend } from "resend";
 import settingsModel from "@/src/models/Settings";
 import { evaluateCoupon } from "@/src/lib/coupon";
 import { MAIL_FROM, mailTo } from "@/src/services/email";
+import { generatePasswordResetToken } from "@/src/lib/auth";
 import {
   renderOrderEmail,
-  renderWelcomeEmail,
+  renderSetPasswordEmail,
   renderAdminOrderAlert,
   renderOrderStatusEmail,
   renderPaymentIssueAlert,
@@ -150,18 +152,21 @@ export function formatOrder(order: any) {
 
 // IMPORTANT: emails are AWAITED. On Vercel/serverless, un-awaited promises are
 // dropped once the response is sent, so fire-and-forget sends never deliver.
-async function sendWelcomeEmail(name: string, email: string, password: string) {
+async function sendSetPasswordEmail(name: string, email: string, userId: string) {
   try {
+    const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "";
+    const token = generatePasswordResetToken(userId);
+    const link = `${siteUrl}/reset-password?token=${token}`;
     const r = await resend.emails.send({
       from: MAIL_FROM,
       to: mailTo(email),
-      subject: "Your account details",
-      html: renderWelcomeEmail(name, email, password),
+      subject: "Set a password for your account",
+      html: renderSetPasswordEmail(name, email, link),
     });
-    if (r.error) console.error("Welcome email rejected:", r.error);
-    else console.log("Welcome email sent to", mailTo(email));
+    if (r.error) console.error("Set-password email rejected:", r.error);
+    else console.log("Set-password email sent to", mailTo(email));
   } catch (err) {
-    console.error("Welcome email error:", err);
+    console.error("Set-password email error:", err);
   }
 }
 
@@ -231,8 +236,11 @@ async function ensureUser(
 
   let user = await userModel.findOne({ email: shippingAddress.email });
   if (!user) {
-    const randomPassword = Math.random().toString(36).slice(-8);
-    const hashedPassword = await bcrypt.hash(randomPassword, 10);
+    // Nobody is ever told this password — it's just a placeholder for the
+    // required field. The account is only usable once the customer sets
+    // their own password via the emailed link.
+    const unusablePassword = crypto.randomBytes(32).toString("hex");
+    const hashedPassword = await bcrypt.hash(unusablePassword, 10);
     user = await userModel.create({
       name: shippingAddress.name,
       email: shippingAddress.email,
@@ -241,7 +249,7 @@ async function ensureUser(
       password: hashedPassword,
       role: "user",
     });
-    await sendWelcomeEmail(shippingAddress.name, shippingAddress.email, randomPassword);
+    await sendSetPasswordEmail(shippingAddress.name, shippingAddress.email, user._id.toString());
   }
   return user._id.toString();
 }
