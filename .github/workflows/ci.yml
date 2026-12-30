@@ -11,13 +11,21 @@ jobs:
     env:
       # Dummy values so lint/test/build don't need real secrets in CI.
       # Tests mock the database and external services — nothing here is
-      # actually called over the network.
-      MONGO_DB_URI: mongodb://localhost:27017/ci-dummy
+      # actually called over the network. The build step is the exception:
+      # "/", "/about", and "/categories" use ISR (`export const revalidate`),
+      # so `next build` queries MongoDB at build time to pre-render them —
+      # hence the real (but empty/throwaway) `mongo` service below.
+      MONGO_DB_URI: mongodb://127.0.0.1:27017/ci-dummy
       JWT_SECRET: ci-dummy-jwt-secret-not-for-real-use
       NEXT_PUBLIC_SITE_URL: http://localhost:3000
       PAYSTACK_SECRET_KEY: sk_test_dummy
       RESEND_API_KEY: re_dummy
       NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME: ci-dummy
+    services:
+      mongo:
+        image: mongo:7
+        ports:
+          - 27017:27017
     steps:
       - uses: actions/checkout@v4
 
