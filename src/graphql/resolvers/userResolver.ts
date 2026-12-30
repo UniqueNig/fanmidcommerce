@@ -10,6 +10,7 @@ import {
 import { Resend } from "resend";
 import { MAIL_FROM, mailTo } from "@/src/services/email";
 import { renderResetEmail } from "@/src/lib/emailTemplate";
+import { rateLimitAsync } from "@/src/lib/rateLimit";
 
 const resend = new Resend(process.env.RESEND_API_KEY);
 
@@ -225,15 +226,23 @@ export const userResolvers = {
     login: async (
       _: unknown,
       { email, password }: { email: string; password: string },
+      context: any,
     ) => {
       await connectDB();
+
+      if (!(await rateLimitAsync(`login:${context?.ip ?? "unknown"}`, 5, 60_000))) {
+        throw new Error("Too many login attempts. Please wait a minute and try again.");
+      }
+
       const user = await userModel.findOne({ email });
       if (!user) throw new Error("Invalid credentials");
 
       const isMatch = await bcrypt.compare(password, user.password);
       if (!isMatch) throw new Error("Invalid credentials");
 
-     const token = generateToken({ _id: user._id.toString(), role: user.role });
+      if (user.status === "Inactive") throw new Error("This account has been deactivated.");
+
+      const token = generateToken({ _id: user._id.toString(), role: user.role });
       return { token, user: formatUser(user) };
     },
 
@@ -332,8 +341,13 @@ export const userResolvers = {
 
     // Always returns true (don't reveal whether an email exists). Sends a
     // reset link only if the account is found.
-    requestPasswordReset: async (_: unknown, { email }: { email: string }) => {
+    requestPasswordReset: async (_: unknown, { email }: { email: string }, context: any) => {
       await connectDB();
+
+      if (!(await rateLimitAsync(`reset:${context?.ip ?? "unknown"}`, 5, 60_000))) {
+        throw new Error("Too many requests. Please wait a minute and try again.");
+      }
+
       const user = await userModel.findOne({ email });
       if (user) {
         const token = generatePasswordResetToken(user._id.toString());

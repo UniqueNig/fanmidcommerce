@@ -8,9 +8,22 @@ const mocks = vi.hoisted(() => ({
   userCountDocuments: vi.fn(),
   orderFind: vi.fn(),
   emailSend: vi.fn(),
+  rateLimitAsync: vi.fn(),
+  bcryptCompare: vi.fn(),
+  generateToken: vi.fn(),
+  generatePasswordResetToken: vi.fn(),
 }));
 
 vi.mock("@/src/lib/db", () => ({ connectDB: vi.fn() }));
+vi.mock("@/src/lib/rateLimit", () => ({ rateLimitAsync: mocks.rateLimitAsync }));
+vi.mock("bcryptjs", () => ({
+  default: { compare: mocks.bcryptCompare, hash: vi.fn().mockResolvedValue("hashed") },
+}));
+vi.mock("@/src/lib/auth", () => ({
+  generateToken: mocks.generateToken,
+  generatePasswordResetToken: mocks.generatePasswordResetToken,
+  verifyPasswordResetToken: vi.fn(),
+}));
 
 vi.mock("@/src/models/User", () => ({
   default: {
@@ -54,6 +67,10 @@ const SUPERADMIN_CALLER = { user: { id: "caller", role: "superadmin" } };
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.orderFind.mockResolvedValue([]);
+  mocks.rateLimitAsync.mockResolvedValue(true);
+  mocks.bcryptCompare.mockResolvedValue(true);
+  mocks.generateToken.mockReturnValue("jwt-token");
+  mocks.generatePasswordResetToken.mockReturnValue("reset-token");
 });
 
 describe("createAdmin", () => {
@@ -151,6 +168,42 @@ describe("deleteUser — admin/superadmin protection", () => {
     mocks.userFindByIdAndDelete.mockResolvedValue(makeUser({ role: "admin", id: "u1" }));
     const result = await userResolvers.Mutation.deleteUser(null, { id: "u1" }, SUPERADMIN_CALLER);
     expect(result).toBeTruthy();
+  });
+});
+
+describe("login", () => {
+  const CTX = { ip: "1.2.3.4" };
+
+  it("rejects a correct password for a deactivated account", async () => {
+    mocks.userFindOne.mockResolvedValue(makeUser({ status: "Inactive", password: "hashed" }));
+    await expect(
+      userResolvers.Mutation.login(null, { email: "e@test.com", password: "pw" }, CTX),
+    ).rejects.toThrow(/deactivated/i);
+    expect(mocks.generateToken).not.toHaveBeenCalled();
+  });
+
+  it("logs in an active user with correct credentials", async () => {
+    mocks.userFindOne.mockResolvedValue(makeUser({ status: "Active", password: "hashed" }));
+    const result = await userResolvers.Mutation.login(null, { email: "e@test.com", password: "pw" }, CTX);
+    expect(result.token).toBe("jwt-token");
+  });
+
+  it("is rate limited per IP", async () => {
+    mocks.rateLimitAsync.mockResolvedValue(false);
+    await expect(
+      userResolvers.Mutation.login(null, { email: "e@test.com", password: "pw" }, CTX),
+    ).rejects.toThrow(/too many/i);
+    expect(mocks.userFindOne).not.toHaveBeenCalled();
+  });
+});
+
+describe("requestPasswordReset", () => {
+  it("is rate limited per IP", async () => {
+    mocks.rateLimitAsync.mockResolvedValue(false);
+    await expect(
+      userResolvers.Mutation.requestPasswordReset(null, { email: "e@test.com" }, { ip: "1.2.3.4" }),
+    ).rejects.toThrow(/too many/i);
+    expect(mocks.userFindOne).not.toHaveBeenCalled();
   });
 });
 
