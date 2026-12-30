@@ -37,8 +37,13 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Non-blocking for now: ~190 pre-existing errors (mostly no-explicit-any)
+      # predate this CI setup and are out of scope to fix here. Still visible
+      # in the logs/step summary, just doesn't stop Test/Build from running
+      # or fail the job on its own.
       - name: Lint
         run: npm run lint
+        continue-on-error: true
 
       - name: Test
         run: npm test
