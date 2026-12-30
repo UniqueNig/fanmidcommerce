@@ -7,7 +7,8 @@ the storefront UI.
 
 **Status: early-stage.** This started as a single store (FanMid) and is being
 generalized into a boilerplate. Expect some rough edges — see `Guide.md` for
-the direction, and the open items below before you run it for a real client.
+the direction, and [Known limitations](#known-limitations) below before you
+run it for a real client.
 
 Who it's for: developers who build e-commerce sites for small businesses (for
 example, Nigerian SMEs using Paystack and WhatsApp-first ordering habits) and
@@ -21,18 +22,21 @@ Confirmed in the code (see file references):
   pages with variants (colours with their own image sets, per-size stock,
   multi-image gallery), cart, checkout, order success, search, static pages
   (about/FAQ/privacy/terms/shipping).
-- **Checkout & payments (Paystack)** — server-initialized transactions
-  (`app/api/paystack/initialize`), a signature-verified webhook
-  (`app/api/paystack/webhook/route.ts`) that finalizes orders even if the
-  customer closes the tab, and a client-side verify path on the success page.
-  Both paths share one idempotent, race-safe `finalizePaidOrder` function
-  (`src/lib/orders.ts`) — pricing is always recomputed server-side from the
-  database, never trusted from the client.
+- **Checkout & payments (Paystack)** — `app/api/paystack/initialize` computes
+  the order total server-side and locks that price/coupon/shipping snapshot
+  in against the payment reference, so a later price or coupon change can't
+  alter a payment already in flight. A signature-verified webhook
+  (`app/api/paystack/webhook/route.ts`) finalizes orders even if the customer
+  closes the tab, with a client-side verify path on the success page as a
+  fallback. Both share one idempotent, race-safe `finalizePaidOrder` function
+  (`src/lib/orders.ts`), which checks the paid amount against the locked
+  snapshot — never against prices the client sends.
 - **Coupons** — percent or fixed-amount, optional minimum subtotal and expiry,
   validated server-side at checkout (`src/lib/coupon.ts`).
-- **Stock management** — strict reservation on unpaid order creation (never
-  oversells), decrement on confirmed payment, and automatic "back in stock"
-  email alerts when an admin restocks a sold-out item/size.
+- **Stock management** — strict, atomic reservation on unpaid order creation
+  (never oversells that path), automatic "back in stock" email alerts when an
+  admin restocks a sold-out item/size. See
+  [Known limitations](#known-limitations) for the paid-order stock path.
 - **Auth** — JWT-based, separate cookies for customers and admins, email +
   password login, registration, forgot/reset password. Route protection via
   `proxy.ts` (Next.js 16's renamed middleware, Edge-safe payload check) plus
@@ -45,8 +49,9 @@ Confirmed in the code (see file references):
   change.
 - **Reviews** — verified-purchase gated (`src/graphql/resolvers/reviewResolver.ts`).
 - **Email (Resend)** — order confirmation, admin new-order alert, order-status
-  updates, password reset, welcome email for auto-created guest accounts, and
-  back-in-stock notifications.
+  updates, password reset, a set-password link for auto-created guest
+  accounts (no password is ever generated client-visible or emailed in
+  plain text), and back-in-stock notifications.
 - **Image uploads (Cloudinary)** — unsigned upload preset for admin product and
   team photos.
 - **Rate limiting** — contact form, newsletter signup, and back-in-stock form;
@@ -160,6 +165,24 @@ defaults, contact details, social links, payment reference prefix, theme, and
 homepage section order. Then redesign the storefront UI layer listed above.
 The full runbook, including which files to touch and which to leave alone, is
 in [`docs/NEW-CLIENT-SETUP.md`](./docs/NEW-CLIENT-SETUP.md).
+
+## Known limitations
+
+- **Paid orders don't guard against overselling.** The unpaid "place order"
+  flow reserves stock atomically and rolls back on a shortage, so it never
+  oversells. The paid flow (`reduceStockAfterPayment` in `src/lib/orders.ts`,
+  used by both the webhook and the success-page verify path) decrements
+  stock unconditionally after a payment is confirmed, with a floor-at-zero
+  safety net — it does not check availability first. Two near-simultaneous
+  payments for the last unit of a product can both succeed and both be
+  created as paid orders promising stock that doesn't exist.
+- **Coupons have no usage limit.** `src/models/Coupon.ts` tracks type, value,
+  minimum subtotal, active flag, and expiry — there's no per-coupon usage
+  count or cap, so a coupon can't be capped to "first N uses" today.
+- **Rate limiting is per-instance in memory unless Upstash Redis is
+  configured** (`UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN`). On a
+  single server this is fine; across multiple serverless instances without
+  Redis, each instance tracks its own limits independently.
 
 ## Deployment
 
