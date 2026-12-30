@@ -88,6 +88,7 @@ const isAdminRole = (role?: string) => role === "admin" || role === "superadmin"
 async function assertNotLastSuperadmin(targetId: string, action: string) {
   const remaining = await userModel.countDocuments({
     role: "superadmin",
+    status: { $ne: "Inactive" },
     _id: { $ne: targetId },
   });
   if (remaining === 0) {
@@ -494,6 +495,8 @@ export const userResolvers = {
     deleteAccount: async (_: unknown, __: unknown, context: GraphqlContext) => {
       await connectDB();
       if (!context.user) throw new Error("Not authenticated");
+      if (context.user.role === "superadmin")
+        await assertNotLastSuperadmin(context.user.id, "delete");
       const deletedUser = await userModel.findByIdAndDelete(context.user.id);
       if (!deletedUser) throw new Error("User not found");
       return true;

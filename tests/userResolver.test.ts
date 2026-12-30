@@ -143,6 +143,47 @@ describe("updateUserStatus — admin/superadmin protection", () => {
     );
     expect(result).toBeTruthy();
   });
+
+  it("excludes inactive superadmins from the last-superadmin count", async () => {
+    mocks.userFindById.mockResolvedValue(makeUser({ role: "superadmin", id: "u1" }));
+    mocks.userCountDocuments.mockResolvedValue(0);
+    await expect(
+      userResolvers.Mutation.updateUserStatus(null, { id: "u1", status: "Inactive" }, SUPERADMIN_CALLER),
+    ).rejects.toThrow(/last remaining superadmin/i);
+    expect(mocks.userCountDocuments).toHaveBeenCalledWith(
+      expect.objectContaining({ role: "superadmin", status: { $ne: "Inactive" } }),
+    );
+  });
+});
+
+describe("deleteAccount — last superadmin protection", () => {
+  const SUPERADMIN_SELF = { user: { id: "u1", role: "superadmin" }, ip: "1.2.3.4" };
+
+  it("blocks a superadmin from deleting their own account as the last one", async () => {
+    mocks.userCountDocuments.mockResolvedValue(0);
+    await expect(
+      userResolvers.Mutation.deleteAccount(null, {}, SUPERADMIN_SELF),
+    ).rejects.toThrow(/last remaining superadmin/i);
+    expect(mocks.userFindByIdAndDelete).not.toHaveBeenCalled();
+  });
+
+  it("allows a superadmin to delete their own account when another superadmin remains", async () => {
+    mocks.userCountDocuments.mockResolvedValue(1);
+    mocks.userFindByIdAndDelete.mockResolvedValue(makeUser({ role: "superadmin", id: "u1" }));
+    const result = await userResolvers.Mutation.deleteAccount(null, {}, SUPERADMIN_SELF);
+    expect(result).toBe(true);
+  });
+
+  it("allows an ordinary customer to delete their own account", async () => {
+    mocks.userFindByIdAndDelete.mockResolvedValue(makeUser({ role: "user", id: "u2" }));
+    const result = await userResolvers.Mutation.deleteAccount(
+      null,
+      {},
+      { user: { id: "u2", role: "user" }, ip: "1.2.3.4" },
+    );
+    expect(result).toBe(true);
+    expect(mocks.userCountDocuments).not.toHaveBeenCalled();
+  });
 });
 
 describe("deleteUser — admin/superadmin protection", () => {
