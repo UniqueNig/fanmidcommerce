@@ -8,6 +8,7 @@ import settingsType from "./settings";
 import couponType from "./coupon";
 import contentType from "./content";
 import reviewType from "./review";
+import paymentIssueType from "./paymentIssue";
 
 export const typeDefs = mergeTypeDefs([
   userType,
@@ -18,4 +19,5 @@ export const typeDefs = mergeTypeDefs([
   couponType,
   contentType,
   reviewType,
+  paymentIssueType,
 ]);

@@ -17,6 +17,7 @@ import {
   Mail,
   Boxes,
   MessageSquare,
+  AlertTriangle,
 } from "lucide-react";
 
 type DashboardSidebarProps = {
@@ -27,6 +28,7 @@ type DashboardSidebarProps = {
 const NAV_ITEMS = [
   { label: "Dashboard", href: "/admin/dashboard", icon: LayoutDashboard },
   { label: "Orders", href: "/admin/orders", icon: ShoppingBag },
+  { label: "Payment Issues", href: "/admin/payment-issues", icon: AlertTriangle },
   { label: "Products", href: "/admin/products", icon: Package },
   { label: "Inventory", href: "/admin/inventory", icon: Boxes },
   { label: "Customers", href: "/admin/customers", icon: User },
