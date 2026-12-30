@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   recomputeOrderPricing: vi.fn(),
   pendingPaymentCreate: vi.fn(),
   rateLimitAsync: vi.fn(),
+  getVerifiedUserId: vi.fn(),
 }));
 
 vi.mock("@/src/lib/db", () => ({ connectDB: vi.fn() }));
@@ -14,6 +15,7 @@ vi.mock("@/src/lib/rateLimit", () => ({
   rateLimitAsync: mocks.rateLimitAsync,
   clientIp: () => "1.2.3.4",
 }));
+vi.mock("@/src/lib/auth", () => ({ getVerifiedUserId: mocks.getVerifiedUserId }));
 
 const { POST } = await import("@/app/api/paystack/initialize/route");
 
@@ -52,6 +54,7 @@ beforeEach(() => {
   mocks.rateLimitAsync.mockResolvedValue(true);
   mocks.recomputeOrderPricing.mockResolvedValue(LOCKED_PRICING);
   mocks.pendingPaymentCreate.mockResolvedValue({});
+  mocks.getVerifiedUserId.mockResolvedValue(null);
   vi.stubGlobal(
     "fetch",
     vi.fn().mockResolvedValue({
@@ -125,5 +128,19 @@ describe("POST /api/paystack/initialize", () => {
     const res = await POST(makeRequest(VALID_BODY));
     expect(res.status).toBe(400);
     expect(mocks.pendingPaymentCreate).not.toHaveBeenCalled();
+  });
+
+  it("saves the verified logged-in user's id on the locked snapshot", async () => {
+    mocks.getVerifiedUserId.mockResolvedValue("user-42");
+    await POST(makeRequest(VALID_BODY));
+    const saved = mocks.pendingPaymentCreate.mock.calls[0][0];
+    expect(saved.contextUserId).toBe("user-42");
+  });
+
+  it("leaves contextUserId null when no valid session is present", async () => {
+    mocks.getVerifiedUserId.mockResolvedValue(null);
+    await POST(makeRequest(VALID_BODY));
+    const saved = mocks.pendingPaymentCreate.mock.calls[0][0];
+    expect(saved.contextUserId).toBeNull();
   });
 });
