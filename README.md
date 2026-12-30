@@ -33,10 +33,12 @@ Confirmed in the code (see file references):
   snapshot — never against prices the client sends.
 - **Coupons** — percent or fixed-amount, optional minimum subtotal and expiry,
   validated server-side at checkout (`src/lib/coupon.ts`).
-- **Stock management** — strict, atomic reservation on unpaid order creation
-  (never oversells that path), automatic "back in stock" email alerts when an
-  admin restocks a sold-out item/size. See
-  [Known limitations](#known-limitations) for the paid-order stock path.
+- **Stock management** — decremented on confirmed payment (the only way an
+  order is created — there's no unpaid "place order" flow), restored in full
+  (including the specific size) when an admin cancels or marks an order
+  failed, and automatic "back in stock" email alerts when an admin restocks a
+  sold-out item/size. See [Known limitations](#known-limitations) for the
+  oversell risk this path doesn't guard against.
 - **Auth** — JWT-based, separate cookies for customers and admins, email +
   password login, registration, forgot/reset password. Route protection via
   `proxy.ts` (Next.js 16's renamed middleware, Edge-safe payload check) plus
@@ -54,9 +56,10 @@ Confirmed in the code (see file references):
   plain text), and back-in-stock notifications.
 - **Image uploads (Cloudinary)** — unsigned upload preset for admin product and
   team photos.
-- **Rate limiting** — contact form, newsletter signup, and back-in-stock form;
-  in-memory by default, or shared across instances via Upstash Redis if
-  configured (`src/lib/rateLimit.ts`).
+- **Rate limiting** — contact form, newsletter signup, back-in-stock form,
+  login, password reset, and payment initialization; in-memory by default, or
+  shared across instances via Upstash Redis if configured
+  (`src/lib/rateLimit.ts`).
 - **Analytics** — Vercel Analytics, page views automatically, custom events
   (add-to-cart, begin-checkout, purchase) once Web Analytics is enabled on the
   Vercel project.
@@ -168,14 +171,13 @@ in [`docs/NEW-CLIENT-SETUP.md`](./docs/NEW-CLIENT-SETUP.md).
 
 ## Known limitations
 
-- **Paid orders don't guard against overselling.** The unpaid "place order"
-  flow reserves stock atomically and rolls back on a shortage, so it never
-  oversells. The paid flow (`reduceStockAfterPayment` in `src/lib/orders.ts`,
-  used by both the webhook and the success-page verify path) decrements
-  stock unconditionally after a payment is confirmed, with a floor-at-zero
-  safety net — it does not check availability first. Two near-simultaneous
-  payments for the last unit of a product can both succeed and both be
-  created as paid orders promising stock that doesn't exist.
+- **Orders can oversell.** Every order is created via the paid flow (there's
+  no unpaid "place order" path). `reduceStockAfterPayment` in
+  `src/lib/orders.ts`, used by both the webhook and the success-page verify
+  path, decrements stock unconditionally after a payment is confirmed, with a
+  floor-at-zero safety net — it does not check availability first. Two
+  near-simultaneous payments for the last unit of a product can both succeed
+  and both be created as paid orders promising stock that doesn't exist.
 - **Coupons have no usage limit.** `src/models/Coupon.ts` tracks type, value,
   minimum subtotal, active flag, and expiry — there's no per-coupon usage
   count or cap, so a coupon can't be capped to "first N uses" today.
