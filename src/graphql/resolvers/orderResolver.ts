@@ -2,37 +2,10 @@ import { connectDB } from "@/src/lib/db";
 import orderModel from "@/src/models/Order";
 import productModel from "@/src/models/Product";
 import {
-  recomputeOrderPricing,
   finalizePaidOrder,
   formatOrder,
   sendOrderStatusEmail,
 } from "@/src/lib/orders";
-
-type StockLine = { product: string; name?: string; quantity: number };
-
-/**
- * Strict stock reservation for the UNPAID "place order" flow. Decrements each
- * product atomically only if enough is in stock; rolls back + throws on
- * shortage so we never oversell.
- */
-async function reserveStockStrict(items: StockLine[]) {
-  const reserved: StockLine[] = [];
-  for (const item of items) {
-    const updated = await productModel.findOneAndUpdate(
-      { _id: item.product, stock: { $gte: item.quantity } },
-      { $inc: { stock: -item.quantity } },
-    );
-    if (!updated) {
-      for (const r of reserved) {
-        await productModel.updateOne({ _id: r.product }, { $inc: { stock: r.quantity } });
-      }
-      throw new Error(
-        `Not enough stock for "${item.name ?? "an item"}". Please reduce the quantity or try again later.`,
-      );
-    }
-    reserved.push(item);
-  }
-}
 
 export const orderResolvers = {
   Query: {
@@ -76,38 +49,6 @@ export const orderResolvers = {
   },
 
   Mutation: {
-    createOrder: async (
-      _: unknown,
-      { items, shippingAddress, shippingCost, paymentReference, couponCode }: any,
-      context: any,
-    ) => {
-      await connectDB();
-
-      // SECURITY: rebuild prices/totals from the DB — ignore client values.
-      const pricing = await recomputeOrderPricing(items, shippingCost, couponCode);
-
-      // Reserve stock up front (unpaid flow).
-      await reserveStockStrict(pricing.lines);
-
-      const order = await orderModel.create({
-        user: context.user?.id ?? null,
-        items: pricing.lines,
-        shippingAddress,
-        subtotal: pricing.subtotal,
-        discount: pricing.discount,
-        couponCode: pricing.couponCode,
-        shippingCost: pricing.shippingCost,
-        totalAmount: pricing.totalAmount,
-        paymentMethod: "Paystack",
-        paymentReference: paymentReference ?? null,
-        isPaid: false,
-        paidAt: null,
-        status: "Pending",
-      });
-
-      return formatOrder(order);
-    },
-
     // Called by the order-success page after Paystack redirect. Verifies the
     // transaction with Paystack, then finalizes via the shared (idempotent,
     // race-safe) finalizePaidOrder — the same path the webhook uses.
