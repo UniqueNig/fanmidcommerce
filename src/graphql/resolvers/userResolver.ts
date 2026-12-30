@@ -65,6 +65,19 @@ function formatUser(user: any) {
   };
 }
 
+const isAdminRole = (role?: string) => role === "admin" || role === "superadmin";
+
+// Blocks any action that would leave zero superadmin accounts behind.
+async function assertNotLastSuperadmin(targetId: string, action: string) {
+  const remaining = await userModel.countDocuments({
+    role: "superadmin",
+    _id: { $ne: targetId },
+  });
+  if (remaining === 0) {
+    throw new Error(`Cannot ${action} the last remaining superadmin.`);
+  }
+}
+
 function formatAddress(a: any) {
   return {
     id: a._id.toString(),
@@ -248,6 +261,10 @@ export const userResolvers = {
       const user = await userModel.findById(id);
       if (!user) throw new Error("User not found");
 
+      // 🔒 Editing another admin/superadmin account is superadmin-only.
+      if (isAdminRole(user.role) && context.user.role !== "superadmin")
+        throw new Error("Only a superadmin can edit an admin account.");
+
       if (name !== undefined) user.name = name;
       if (email !== undefined) user.email = email;
       if (phone !== undefined) user.phone = phone;
@@ -301,7 +318,14 @@ export const userResolvers = {
       const user = await userModel.findById(id);
       if (!user) throw new Error("User not found");
 
-(user as any).status = status;
+      // 🔒 Deactivating another admin/superadmin is superadmin-only, and a
+      // superadmin can never be left with zero remaining accounts.
+      if (isAdminRole(user.role) && context.user.role !== "superadmin")
+        throw new Error("Only a superadmin can change an admin's status.");
+      if (user.role === "superadmin" && status === "Inactive")
+        await assertNotLastSuperadmin(user._id.toString(), "deactivate");
+
+      (user as any).status = status;
       await user.save();
       return formatUser(user);
     },
@@ -417,6 +441,17 @@ export const userResolvers = {
       // 🔒 Admin-only. Users delete their own account via deleteAccount.
       if (!context.user || !["admin", "superadmin"].includes(context.user.role))
         throw new Error("Unauthorized");
+
+      const target = await userModel.findById(id);
+      if (!target) throw new Error("User not found");
+
+      // 🔒 Deleting another admin/superadmin is superadmin-only, and a
+      // superadmin can never be left with zero remaining accounts.
+      if (isAdminRole(target.role) && context.user.role !== "superadmin")
+        throw new Error("Only a superadmin can delete an admin account.");
+      if (target.role === "superadmin")
+        await assertNotLastSuperadmin(target._id.toString(), "delete");
+
       const deletedUser = await userModel.findByIdAndDelete(id);
       if (!deletedUser) throw new Error("User not found");
       return formatUser(deletedUser);
@@ -441,8 +476,10 @@ export const userResolvers = {
       context: any,
     ) => {
       await connectDB();
-if (!context.user || !["admin", "superadmin"].includes(context.user.role))
-  throw new Error("Unauthorized");
+      // 🔒 Superadmin-only — an admin must never be able to mint another
+      // admin or superadmin account.
+      if (!context.user || context.user.role !== "superadmin")
+        throw new Error("Only a superadmin can create admin accounts.");
 
       const existing = await userModel.findOne({ email });
       if (existing) throw new Error("User with this email already exists");
