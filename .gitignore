@@ -32,6 +32,7 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+!.env.example
 
 # vercel
 .vercel
@@ -42,3 +43,21 @@ next-env.d.ts
 
 # Claude Code local config
 .claude/
+
+# Personal/academic files (dissertation, defense slides) — not project docs.
+docs/FanMidCommerce-Defense-Presentation.pptx
+docs/FanMidCommerce-Dissertation-*
+docs/FanMidCommerce-Seminar-Slides-*
+docs/ORIGINAL DISSERTATION*
+docs/dissertation-*.html
+docs/seminar-slides.html
+docs/images/
+
+# Freelance business collateral (client-facing sales/onboarding material) —
+# not project docs.
+docs/service-ad.html
+docs/client-intake.html
+docs/google-form-setup.md
+docs/feature-list.html
+docs/store-owner-guide.html
+public/store-owner-guide.html

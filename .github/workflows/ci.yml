@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  lint-test-build:
+    runs-on: ubuntu-latest
+    env:
+      # Dummy values so lint/test/build don't need real secrets in CI.
+      # Tests mock the database and external services — nothing here is
+      # actually called over the network. The build step is the exception:
+      # "/", "/about", and "/categories" use ISR (`export const revalidate`),
+      # so `next build` queries MongoDB at build time to pre-render them —
+      # hence the real (but empty/throwaway) `mongo` service below.
+      MONGO_DB_URI: mongodb://127.0.0.1:27017/ci-dummy
+      JWT_SECRET: ci-dummy-jwt-secret-not-for-real-use
+      NEXT_PUBLIC_SITE_URL: http://localhost:3000
+      PAYSTACK_SECRET_KEY: sk_test_dummy
+      RESEND_API_KEY: re_dummy
+      NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME: ci-dummy
+    services:
+      mongo:
+        image: mongo:7
+        ports:
+          - 27017:27017
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Test
+        run: npm test
+
+      - name: Build
+        run: npm run build
